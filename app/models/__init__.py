@@ -32,4 +32,6 @@ from app.models.organisation_calendar import OrganisationCalendar
 from app.models.organisation_holidays import Holidays
 from app.models.attendance_record_evidance import AttendanceEvidence
 
-
+from app.models.employee_salary_stucture_model import EmployeeSalaryStructure
+from  app.models.payroll_model import PayRoll
+from app.models.payslip_model import PaySlip

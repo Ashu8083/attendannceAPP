@@ -21,7 +21,7 @@ from app.schemas.auth_schema import AuthResponse
 from app.core.otpgenerate import generate_otp_for_user
 from app.security.jwt_handler import create_access_token, create_refresh_token
 from app.security.jwt_handler import decode_token
-from app.email.service import email_service
+from app.email_service.service import email_service
 from app.exceptions.custom_exception import *
 from app.enums.scops import AccountType
 from app.models import User
@@ -58,7 +58,7 @@ class AuthService:
         logger.info(f"verify otp for user {otp_schema.user_email}")
         user = self.user_repo.get_user_by_email(otp_schema.user_email)
         if not user:
-            raise UserNotFound(f"User with email {otp_schema.user_email} not found")
+            raise UserNotFound(f"User with email_service {otp_schema.user_email} not found")
         otp = self.auth_repo.get_otp(user.id)
         logger.info(f"otp for user id :{otp.user_id}")
         if not otp:
@@ -128,7 +128,7 @@ class AuthService:
     def logout(self,user_email, device_unique : str ) -> None:
         user_id = self.user_repo.get_id_by_email(user_email)
         if not user_id:
-            raise UserNotFound(f"User with email {user_email} not found")
+            raise UserNotFound(f"User with email_service {user_email} not found")
         refresh_token,user_device = self.user_device_and_token_service.make_logout_and_revoke_refresh_token(user_id,device_unique)
         with UnitOfWork(self.db):
             refresh_token
@@ -137,18 +137,18 @@ class AuthService:
         return user_device
 
 
-    async def generate_otp_service(self, user_email, background_task: BackgroundTasks):
+    def generate_otp_service(self, user_email, background_task: BackgroundTasks):
         user_id = self.user_repo.get_id_by_email(user_email)
 
         if not user_id:
-            raise UserNotFound(f"User with email {user_email} not found")
+            raise UserNotFound(f"User with email_service {user_email} not found")
 
         otp = generate_otp_for_user()
         otp_model = self.auth_repo.create_otp(user_id, otp)
 
         if not otp_model:
             logger.error(f"otp model for user {user_id} not created")
-            raise UserNotFound(f"User with email {user_email} not found")
+            raise UserNotFound(f"User with email_service {user_email} not found")
 
         background_task.add_task(
             email_service.send_otp,
@@ -166,7 +166,7 @@ class AuthService:
         user = self.user_repo.get_user_by_email(user_email)
 
         if not user.id:
-            raise UserNotFound(f"User with email {user_email} not found")
+            raise UserNotFound(f"User with email_service {user_email} not found")
         device = self.user_device_repo.get_user_active_device(user.id,authSchema.device_unique_id)
         logger.info(f"device for user {user.id} : {device.id} ,device_unique_id :{device.device_unique_id}")
         db_store_refresh_token = self.token_repo.get_user_active_token(user.id,device_id=device.id)
@@ -283,7 +283,7 @@ class AuthService:
         payload = decode_token(token)
         user = self.user_repo.get_user(payload["user_id"])
         if not user:
-            raise UserNotFound(f"User with email {payload['email']} not found")
+            raise UserNotFound(f"User with email_service {payload['email_service']} not found")
         user_role = ""
         permissions = set()
 

@@ -1,5 +1,5 @@
 
-from app.email.service import EmailService
+from app.email_service.service import EmailService
 email_service = EmailService()
 
 await email_service.send_otp(

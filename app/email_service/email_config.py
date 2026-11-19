@@ -17,5 +17,5 @@ conf = ConnectionConfig(
     USE_CREDENTIALS=settings.USE_CREDENTIALS,
     VALIDATE_CERTS=settings.VALIDATE_CERTS,
 
-    TEMPLATE_FOLDER="app/email/templates",
+    TEMPLATE_FOLDER="app/email_service/templates",
 )

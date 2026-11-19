@@ -1,12 +1,12 @@
 from fastapi_mail import FastMail, MessageSchema, MessageType
 
-from app.email.email_config import conf
+from app.email_service.email_config import conf
 from app.core.logging_config import logger
 
 class EmailService:
 
     async def send_otp(self, email: str, otp: str):
-        logger.info(f"trying otp sent On the user's email {email}" )
+        logger.info(f"trying otp sent On the user's email_service {email}" )
         message = MessageSchema(
             subject="OTP Verification",
             recipients=[email],
@@ -22,7 +22,7 @@ class EmailService:
             message,
             template_name="otp.html",
             )
-            logger.info("OTP sent On the user's email ")
+            logger.info("OTP sent On the user's email_service ")
         except Exception as e:
             logger.error(f"we get error while sending mail to {email} | {e}")
 

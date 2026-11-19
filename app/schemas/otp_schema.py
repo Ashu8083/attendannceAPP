@@ -10,7 +10,7 @@ class OTPSchema(BaseModel):
     user_device: UserDeviceCreate
 
 # class CreateOTPSchema(BaseModel):
-#     email: EmailStr
+#     email_service: EmailStr
 #     otp: int
 #     expire_time: time
 #     is_expire : bool = False

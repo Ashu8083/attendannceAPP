@@ -16,7 +16,7 @@ from app.exceptions.custom_exception import (
     EmailAlreadyExists, EmployeeAlreadyExists, EmployeeNotFound,
     OraganisationNotFound
 )
-from app.email.service import email_service
+from app.email_service.service import email_service
 from app.repo.RolePermissionRepo.organisation_role_permission import OrganisationLevelRolePermissionsRepo
 from app.models import OrganisationRoles
 from sqlalchemy.orm import Session
@@ -205,7 +205,7 @@ class EmployeeService:
 
         return {
             "full_name": user.full_name if details else None,
-            "email": user.email if user else None,
+            "email_service": user.email if user else None,
             "employee_code": employee.employee_code,
 
             "department": str(employee.department_id),

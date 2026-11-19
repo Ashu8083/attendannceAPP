@@ -1,10 +1,10 @@
-# app/email/router.py
+# app/email_service/router.py
 
 from fastapi import APIRouter
 
-from app.email.service import EmailService
+from app.email_service.service import EmailService
 
-router_email = APIRouter(prefix="/email", tags=["Email"])
+router_email = APIRouter(prefix="/email_service", tags=["Email"])
 
 email_service = EmailService()
 

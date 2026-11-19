@@ -1,13 +1,13 @@
 # from fastapi_mail import FastMail, MessageSchema, MessageType
 # class EmailService:
 #
-#     async def send_otp(self, email: str, otp: str, name: str):
+#     async def send_otp(self, email_service: str, otp: str, name: str):
 #
 #         message = MessageSchema(
 #
 #             subject="OTP Verification",
 #
-#             recipients=[email],
+#             recipients=[email_service],
 #
 #             template_body={
 #

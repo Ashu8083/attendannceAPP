@@ -89,7 +89,6 @@ class Employee(Base,TimestampMixin):
     join_date : Mapped[date] = mapped_column(
         Date,
         nullable= True
-
     )
     shift =  relationship(
         "Shift",
@@ -145,5 +144,9 @@ class Employee(Base,TimestampMixin):
         "Branch",
         back_populates="employee",
 
+    )
+    basic_salary_structure = relationship(
+        "EmployeeSalaryStructure",
+        back_populates="employee",
     )
 

@@ -147,7 +147,7 @@ def upgrade() -> None:
     sa.Column('id', sa.UUID(), nullable=False),
     sa.Column('organisation_id', sa.UUID(), nullable=True),
     sa.Column('full_name', sa.String(length=225), nullable=False),
-    sa.Column('email', sa.String(length=225), nullable=False),
+    sa.Column('email_service', sa.String(length=225), nullable=False),
     sa.Column('profile_image', sa.String(length=225), nullable=True),
     sa.Column('password_hash', sa.String(length=225), nullable=True),
     sa.Column('account_type', sa.Enum('SYSTEM', 'ORGANISATION', name='accounttype'), nullable=False),
@@ -156,9 +156,9 @@ def upgrade() -> None:
     sa.Column('updated_at', sa.DateTime(), nullable=False),
     sa.ForeignKeyConstraint(['organisation_id'], ['organisation.id'], ),
     sa.PrimaryKeyConstraint('id'),
-    sa.UniqueConstraint('email')
+    sa.UniqueConstraint('email_service')
     )
-    op.create_index('idx_user_email', 'user', ['email', 'id'], unique=False)
+    op.create_index('idx_user_email', 'user', ['email_service', 'id'], unique=False)
     op.create_index('idx_user_organisation_id', 'user', ['organisation_id', 'id'], unique=False)
     op.create_table('employees',
     sa.Column('id', sa.UUID(), nullable=False),

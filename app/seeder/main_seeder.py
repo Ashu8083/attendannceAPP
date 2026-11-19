@@ -4,7 +4,7 @@ Master Seeder Script for Runamarga HRMS Attendance App.
 Seeds default records for all database models:
 - Permissions (System & Organisation level)
 - System Roles (SYSTEM_ADMIN, SYSTEM_MANAGER, SYSTEM_ACCOUNTANT) & Role Permissions
-- Default System Admin User (prompts for email or accepts --email CLI argument) & UserRole assignment
+- Default System Admin User (prompts for email_service or accepts --email_service CLI argument) & UserRole assignment
 - Organisation & Subscription
 - Branch, Shift, OrganisationCalendar, OrganisationWorkSchedule, Holidays
 - Organisation Roles (ORGANISATION_ADMIN, HR_MANAGER, MANAGER, EMPLOYEE) & Role Permissions
@@ -789,7 +789,7 @@ def seed_database(db: Session, sys_admin_email: str):
 
 def get_admin_email_from_user(cli_email: str | None = None) -> str:
     """
-    Retrieves system admin email via argument, interactive prompt, or default fallback.
+    Retrieves system admin email_service via argument, interactive prompt, or default fallback.
     """
     if cli_email and cli_email.strip():
         return cli_email.strip()
@@ -797,11 +797,11 @@ def get_admin_email_from_user(cli_email: str | None = None) -> str:
     default_email = "admin@system.com"
     if sys.stdin.isatty():
         try:
-            user_input = input(f"Enter System Admin email address [default: {default_email}]: ").strip()
+            user_input = input(f"Enter System Admin email_service address [default: {default_email}]: ").strip()
             if user_input:
                 return user_input
         except (KeyboardInterrupt, EOFError):
-            print("\nUsing default admin email.")
+            print("\nUsing default admin email_service.")
 
     return default_email
 
@@ -809,7 +809,7 @@ def get_admin_email_from_user(cli_email: str | None = None) -> str:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Seed initial model data for HRMS Attendance App.")
     parser.add_argument(
-        "--email", "-e",
+        "--email_service", "-e",
         type=str,
         help="Email address for default System Admin user (e.g. admin@system.com)",
     )

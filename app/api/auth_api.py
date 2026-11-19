@@ -18,8 +18,8 @@ bearer_scheme = HTTPBearer()
 
 auth_router = APIRouter(prefix="/auth",tags=["auth"])
 @auth_router.post("/otp-login")
-async def get_otp_login(back_ground_task : BackgroundTasks ,email : str = Form(...) ,auth_service : AuthService  = Depends(get_auth_service)):
-    auth = await auth_service.generate_otp_service(email,background_task=back_ground_task)
+def get_otp_login(back_ground_task : BackgroundTasks ,email : str = Form(...) ,auth_service : AuthService  = Depends(get_auth_service)):
+    auth =  auth_service.generate_otp_service(email,background_task=back_ground_task)
     if not auth:
         raise
     return JSONResponse(

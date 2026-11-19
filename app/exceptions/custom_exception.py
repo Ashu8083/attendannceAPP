@@ -33,7 +33,7 @@ class OrganisationAlreadyExists(AppException):
 class UserNotFound(AppException):
     def __init__(self, user_identi : str | None = None):
         message = (
-            f"User with email '{user_identi}' not found"
+            f"User with email_service '{user_identi}' not found"
             if user_identi
             else "User not found"
         )
