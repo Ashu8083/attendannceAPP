@@ -39,6 +39,5 @@ class Holidays(Base,TimestampMixin):
 
     organisation_calendar = relationship(
         "OrganisationCalendar",
-        back_populates="holidays",
-
+        back_populates="holidays",  
     )

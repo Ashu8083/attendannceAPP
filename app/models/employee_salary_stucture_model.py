@@ -1,6 +1,6 @@
 import uuid
 from datetime import date
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey,Float,Double,Date
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Float, Double, Date, Boolean
 from sqlalchemy.orm import relationship,Mapped,mapped_column
 
 from app.db.database import Base
@@ -42,6 +42,15 @@ class EmployeeSalaryStructure(Base,TimestampMixin):
         Date,
         column_name='effective_from',
         nullable=True,
+    )
+    effective_to :Mapped[date] = mapped_column(
+        Date,
+    )
+
+    is_active :Mapped[bool] = mapped_column(
+        Boolean,
+        default_value = False,
+        column_name='is_active',
     )
 
     employee = relationship("Employee"

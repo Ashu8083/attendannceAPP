@@ -35,7 +35,7 @@ class PaySlip(Base, TimestampMixin):
 
     payroll_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("payroll_roll.id"),
+        ForeignKey("payroll.id"),
         nullable=False,
     )
 

@@ -2,7 +2,7 @@ import uuid
 from datetime import date,datetime
 
 
-from sqlalchemy import Date, ForeignKey,DateTime,String
+from sqlalchemy import Date, ForeignKey, DateTime, String, Boolean
 from sqlalchemy.orm import Mapped, mapped_column,relationship
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy import Enum as SQLEnum
@@ -42,6 +42,11 @@ class LeaveRequest(Base,TimestampMixin):
     )
     approved_at : Mapped[datetime] = mapped_column(
         DateTime
+    )
+    is_paid: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=True,
+        default = False
     )
     employee = relationship(
                             "Employee",

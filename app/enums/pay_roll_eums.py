@@ -9,6 +9,12 @@ class PayrollStatus(str, Enum):
     FAILED = "FAILED"
     REJECTED = "REJECTED"
 
+class PayRollPeriod(str, Enum):
+    DAILY = "DAILY"
+    WEEKLY = "WEEKLY"
+    MONTHLY = "MONTHLY"
+    YEARLY = "YEARLY"
+    UNKNOWN = "UNKNOWN"
 
 
 
