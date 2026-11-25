@@ -22,8 +22,6 @@ def check_due_payroll():
     }
 
 
-@celery_app.af
-
 @celery_app.task
 def test_background_task(name: str):
 

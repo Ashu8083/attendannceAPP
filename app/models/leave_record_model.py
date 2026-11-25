@@ -33,7 +33,7 @@ class LeaveRequest(Base,TimestampMixin):
     end_date: Mapped[date] = mapped_column(Date)
     status: Mapped[LeaveStatus] = mapped_column(
         SQLEnum(LeaveStatus)
-    )
+    )  
     reason : Mapped[str] = mapped_column(
         String(300)
     )
