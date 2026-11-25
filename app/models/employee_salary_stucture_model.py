@@ -55,3 +55,7 @@ class EmployeeSalaryStructure(Base,TimestampMixin):
 
     employee = relationship("Employee"
                            ,back_populates="employee_salary_structure")
+
+    salary_component = relationship("SalaryComponent"
+                                    ,back_populates="employee_salary_structure"
+                                    )

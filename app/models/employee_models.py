@@ -149,4 +149,8 @@ class Employee(Base,TimestampMixin):
         "EmployeeSalaryStructure",
         back_populates="employee",
     )
+    salary_component = relationship(
+        "SalaryComponent",
+        back_populates="employee",
+    )
 

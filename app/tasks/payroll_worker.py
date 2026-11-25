@@ -5,9 +5,10 @@ from sqlalchemy.orm import Session
 
 from app.enums.attandance_status import AttendanceStatus
 from app.db.database import SessionLocal
-from models import Organisation, Employee, Branch,Organisation,Attendance,LeaveRequest
+from models import Organisation, Employee, Branch, Organisation, Attendance, LeaveRequest, EmployeeSalaryStructure
 from uuid import UUID
 from models.organisation_payroll_rule import OrganisationPayrollRule
+from schemas import employee_salary_structure_schema
 
 
 def get_active_organisation(
@@ -120,7 +121,22 @@ def calculate_salary(
         organisation_id: UUID,
         employee_absences: int,
         employee_present_days: int,
+        db : Session,
         ) :
+
+    employee_salary_structure_model = db.query(EmployeeSalaryStructure).filter(
+        EmployeeSalaryStructure.employee_id == employee_id,
+        EmployeeSalaryStructure.organisation_id == organisation_id,
+        EmployeeSalaryStructure.is_active == True ,
+        EmployeeSalaryStructure.effective_to <= date.today(),
+    ).first()
+
+    if not employee_salary_structure_model:
+        raise Exception("No employee salary structure found")
+
+
+    
+
 
 
 
