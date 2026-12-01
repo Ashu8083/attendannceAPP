@@ -16,7 +16,8 @@ COPY requirements.txt /app/
 
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+COPY /app/ ./app
+COPY /migrations ./migrations
 
 EXPOSE 8000
 

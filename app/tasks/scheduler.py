@@ -1,33 +1,44 @@
-from datetime import datetime
-
+from celery import group
 from app.celery_app import celery_app
+from app.db.database import SessionLocal
+from app.models import Branch
+from app.models.organisation_payroll_rule import OrganisationPayrollRule
+from app.tasks.payroll_worker import process_organisation_payroll
 
 
-@celery_app.task(
-    bind=True,
-    max_retries=3,
-    default_retry_delay=5,
-    name="app.tasks.scheduler.check_due_payroll"
+@celery_app.task(name="app.tasks.get_active_organisation")
+def get_active_organisation():
 
-)
-def check_due_payroll():
-    current_time = datetime.now()
-    print(
-        f"Payroll scheduler executed at: {current_time}"
-    )
+    db = SessionLocal()
 
-    return {
-        "status": "success",
-        "message": "Payroll scheduler executed"
-    }
+    try:
+        branches = (
+            db.query(Branch)
+            .join(
+                OrganisationPayrollRule,
+                Branch.organisation_id == OrganisationPayrollRule.organisation_id
+            )
+            .filter(
+                Branch.is_active == True
+            )
+            .distinct()
+            .all()
+        )
 
+        if not branches:
+            return {"status": "no_active_branches"}
 
-@celery_app.task
-def test_background_task(name: str):
+        for branch in branches:
 
-    print(f"Background task started for {name}")
+            process_organisation_payroll.delay(
+                str(branch.organisation_id),
+                str(branch.id)
+            )
 
-    return {
-        "status": "completed",
-        "name": name
-    }
+        return {
+            "status": "scheduled",
+            "total_branches": len(branches)
+        }
+
+    finally:
+        db.close()

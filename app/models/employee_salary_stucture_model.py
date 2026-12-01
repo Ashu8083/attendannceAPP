@@ -1,61 +1,68 @@
 import uuid
 from datetime import date
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Float, Double, Date, Boolean
-from sqlalchemy.orm import relationship,Mapped,mapped_column
+from decimal import Decimal
+
+from sqlalchemy import ForeignKey, Date, Boolean, Numeric
+from sqlalchemy.orm import relationship, Mapped, mapped_column
 
 from app.db.database import Base
 from app.db.timestamp import TimestampMixin
 
 
-class EmployeeSalaryStructure(Base,TimestampMixin):
-    __tablename__ = 'employee_salary_stucture'
+class EmployeeSalaryStructure(Base, TimestampMixin):
 
-    id :Mapped[uuid.UUID] = mapped_column(
-        primary_key = True,
-        column_name = 'employee_salary_stucture_id',
-        default_value = uuid.uuid4(),
+    __tablename__ = "employee_salary_stucture"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True,
+        default=uuid.uuid4,
     )
 
-    employee_id :Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("employees.id")
-    )
-    basic_salary :Mapped[float] = mapped_column(
-        Double,
-        column_name = 'basic_salary',
-        default_value = 0,
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id"),
+        nullable=False,
     )
 
-    hra: Mapped[float] = mapped_column(
-        Double,
-        column_name='hra',
-        default_value=0,
+    basic_salary: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2),
+        default=0,
+        nullable=False,
     )
 
-    conveyance : Mapped[float] = mapped_column(
-        Double,
-        column_name='conveyance',
-        default_value=0,
+    hra: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2),
+        default=0,
+        nullable=False,
+    )
+
+    conveyance: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2),
+        default=0,
+        nullable=False,
+    )
+
+    effective_from: Mapped[date] = mapped_column(
+        Date,
+        nullable=False,
+    )
+
+    effective_to: Mapped[date | None] = mapped_column(
+        Date,
         nullable=True,
     )
 
-    effective_from :Mapped[date] = mapped_column(
-        Date,
-        column_name='effective_from',
-        nullable=True,
-    )
-    effective_to :Mapped[date] = mapped_column(
-        Date,
-    )
-
-    is_active :Mapped[bool] = mapped_column(
+    is_active: Mapped[bool] = mapped_column(
         Boolean,
-        default_value = False,
-        column_name='is_active',
+        default=True,
+        nullable=False,
     )
 
-    employee = relationship("Employee"
-                           ,back_populates="employee_salary_structure")
+    employee: Mapped["Employee"] = relationship(
+        "Employee",
+        back_populates="employee_salary_structure",
+    )
 
-    salary_component = relationship("SalaryComponent"
-                                    ,back_populates="employee_salary_structure"
-                                    )
+    salary_component: Mapped[list["SalaryComponent"]] = relationship(
+        "SalaryComponent",
+        back_populates="employee_salary_structure",
+    )

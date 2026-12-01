@@ -36,40 +36,33 @@ class PayRoll(Base,TimestampMixin):
     )
     payroll_month:Mapped[int]= mapped_column(
         Integer,
-        column_name="payroll_month",
     )
 
     payroll_year:Mapped[int]= mapped_column(
         Integer,
-        column_name="payroll_year",
     )
 
     status : Mapped[PayrollStatus] = mapped_column(
         SqlEnum(PayrollStatus),
-        column_name="status",
         default=PayrollStatus.DRAFT,
     )
 
     total_employees : Mapped[ int] = mapped_column(
         Integer,
-        column_name="total_employees",
         nullable=True,
         default=0,
     )
 
     total_gross_salary : Mapped[float] = mapped_column(
         Double,
-        column_name = "total_gross_salary",
         default=0.0,
     )
     total_net_salary : Mapped[float] = mapped_column(
         Double,
         default= 0.0,
-        column_name="total_net_salary",
     )
     approval_date : Mapped[date] = mapped_column(
         Date,
-        column_name="approval_date",
         nullable=True,
     )
     approved_by : Mapped[uuid.UUID] = mapped_column(

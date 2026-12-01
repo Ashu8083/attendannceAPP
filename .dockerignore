@@ -1,0 +1,25 @@
+# Version control & IDE configs
+.git
+.gitignore
+.vscode
+.idea
+
+# Secrets & environment files
+.env
+.env.*
+*.pem
+*.key
+
+# Dependencies (install inside the container instead)
+node_modules
+__pycache__
+*.pyc
+venv
+
+# Build outputs, logs & docs
+dist
+build
+*.log
+README.md
+Dockerfile
+.dockerignore

@@ -35,3 +35,5 @@ from app.models.attendance_record_evidance import AttendanceEvidence
 from app.models.employee_salary_stucture_model import EmployeeSalaryStructure
 from  app.models.payroll_model import PayRoll
 from app.models.payslip_model import PaySlip
+from app.models.salary_component import SalaryComponent
+from app.models.organisation_payroll_rule import OrganisationPayrollRule

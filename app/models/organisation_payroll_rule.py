@@ -3,8 +3,8 @@ import uuid
 from datetime import time, datetime
 
 from app.db.database import Base
-from db.timestamp import TimestampMixin
-from enums.pay_roll_eums import PayRollPeriod
+from app.db.timestamp import TimestampMixin
+from app.enums.pay_roll_eums import PayRollPeriod
 
 from sqlalchemy import (
     UUID as SqlUUID,
@@ -107,6 +107,6 @@ class OrganisationPayrollRule(Base, TimestampMixin):
 
     modified_by: Mapped[uuid.UUID | None] = mapped_column(
         SqlUUID,
-        ForeignKey("employee.id"),
+        ForeignKey("employees.id"),
         nullable=True,
     )

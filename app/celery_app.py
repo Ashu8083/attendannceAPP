@@ -21,8 +21,10 @@ celery_app.conf.update(
 
     beat_schedule={
         "payroll-check-every-5-minutes": {
-            "task": "app.tasks.scheduler.check_due_payroll",
-            "schedule": crontab(minute="*/5"),
+            "task": "app.tasks.scheduler.get_active_organisation",
+            "schedule": crontab(
+                # hour= 1,
+                minute="*/5"),
         }
     }
 )

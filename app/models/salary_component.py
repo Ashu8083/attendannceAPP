@@ -1,58 +1,67 @@
 import uuid
-from decimal import Decimal
-
-from app.db.database import  Base
-from app.db.timestamp import  TimestampMixin
+from enum import Enum as PyEnum
+from sqlalchemy import (
+    Index,
+    String,
+    UniqueConstraint,
+    ForeignKey,
+    Enum,
+    Boolean,
+    Numeric, Double,
+)
+from sqlalchemy.orm import relationship, Mapped, mapped_column
+from app.db.database import Base
+from app.db.timestamp import TimestampMixin
 from app.enums.salary_component_enum import SalaryComponentEnum
-
-from sqlalchemy.orm import relationship,Mapped,mapped_column
-from sqlalchemy import Index, Integer, UUID, String, UniqueConstraint, ForeignKey, Enum, Boolean
-
-
-class SalaryComponent(Base,TimestampMixin):
-
-    __tablename__ = 'salary_component'
+class SalaryComponent(Base, TimestampMixin):
+    __tablename__ = "salary_component"
     __table_args__ = (
-        Index('employee_salary_id_idx', 'id,employee_salary_strtucture_id'),
-        UniqueConstraint('employee_id','employee_salary_strture_id'),
+        Index("employee_salary_id_idx", "id", "employee_structure_id"),
+        UniqueConstraint(
+            "employee_id",
+            "employee_structure_id",
+            name="uq_employee_salary_component",
+        ),
     )
-
-    id : Mapped[UUID] = mapped_column(
-        UUID(as_uuid=True),
+    id: Mapped[uuid.UUID] = mapped_column(
         primary_key=True,
         default=uuid.uuid4,
     )
-
-    employee_id : Mapped[UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey('employee.id'),
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id"),
+        nullable=False,
     )
-    employee_structure_id : Mapped[UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey('employee_structure.id'),
+    employee_structure_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employee_salary_stucture.id"),
+        nullable=False,
     )
-    component_name: str = mapped_column(
+    component_name: Mapped[str] = mapped_column(
         String(225),
+        nullable=False,
     )
-    component_type: SalaryComponentEnum =  mapped_column(
+    component_type: Mapped[SalaryComponentEnum] = mapped_column(
         Enum(SalaryComponentEnum),
+        nullable=False,
     )
     amount: Mapped[float] = mapped_column(
-        Decimal(4,2),
+        Double,
+        nullable=False,
     )
-    is_taxable : Mapped[bool] = mapped_column(
-        Boolean,
-    )
-    is_active: bool = mapped_column(
+    is_taxable: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
+        nullable=False,
     )
-    employee = relationship("Employee",
-                            back_populates="salary_component")
-    employee_salary_structure = relationship(
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        nullable=False,
+    )
+    employee = relationship(
+        "Employee",
+        back_populates="salary_component",
+    )
+    employee_salary_structure= relationship(
         "EmployeeSalaryStructure",
         back_populates="salary_component",
     )
-
-
-
