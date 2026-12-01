@@ -18,6 +18,7 @@ venv
 
 celerybeat-schedule.db
 *.txt
+!requirements.txt
 *.docx
 
 # Build outputs, logs & docs
