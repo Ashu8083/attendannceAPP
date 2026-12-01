@@ -16,6 +16,10 @@ __pycache__
 *.pyc
 venv
 
+celerybeat-schedule.db
+*.txt
+*.docx
+
 # Build outputs, logs & docs
 dist
 build
