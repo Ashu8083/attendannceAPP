@@ -1,32 +1,45 @@
-# Version control & IDE configs
-.git
+# Git and IDE
+.git/
 .gitignore
-.vscode
-.idea
-./logs
-./uploads
+.vscode/
+.idea/
 
-# Secrets & environment files
+# Logs and uploads
+logs/
+uploads/
+
+# Secrets
 .env
 .env.*
 *.pem
 *.key
 
-# Dependencies (install inside the container instead)
-node_modules
-__pycache__
+# Python environments and cache
+venv/
+newenv/
+__pycache__/
 *.pyc
-venv
 
+# Celery
 celerybeat-schedule.db
-*.txt
-!requirements.txt
-*.docx
 
-# Build outputs, logs & docs
-dist
-build
-*.log
+# Dependencies
+node_modules/
+
+# Documentation
+*.docx
+*.pdf
 README.md
+*.md
+
+# Build outputs
+dist/
+build/
+
+# Docker unnecessary files
 Dockerfile
 .dockerignore
+
+# Exclude text files except requirements
+*.txt
+!requirements.txt
