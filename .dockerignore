@@ -3,6 +3,7 @@
 .gitignore
 .vscode/
 .idea/
+.log
 
 # Logs and uploads
 logs/
@@ -22,10 +23,8 @@ __pycache__/
 
 # Celery
 celerybeat-schedule.db
-
 # Dependencies
 node_modules/
-
 # Documentation
 *.docx
 *.pdf
@@ -35,7 +34,6 @@ README.md
 # Build outputs
 dist/
 build/
-
 # Docker unnecessary files
 Dockerfile
 .dockerignore
