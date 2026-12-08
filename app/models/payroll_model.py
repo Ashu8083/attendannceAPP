@@ -71,6 +71,11 @@ class PayRoll(Base,TimestampMixin):
         nullable=True,
     )
 
+    branch = relationship(
+        "Branch",
+        back_populates="payrolls",
+    )
+
 
 
 

@@ -1,171 +1,184 @@
 from typing import List
+from uuid import UUID
 
-import uuid
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.logging_config import logger
-from app.models.permission_model import Permission
-from app.models.system_roles import SystemRoles
-from app.models.system_role_permission import SystemRolePermissions
-from app.schemas.role_schema import CreateRoleSchema
 from app.enums.permission_scop import PermissionScopEnumUpdate
-from app.models import UserRole
+from app.exceptions.exception import AppException
+from app.exceptions.sql_exception import DatabaseInternalError
+from app.models.permission_model import Permission
+from app.models.system_role_permission import SystemRolePermissions
+from app.models.system_roles import SystemRoles
+from app.models.user_role import UserRole
 
 
 class SystemRoleRepo:
-    def __init__(self, db: Session):
+    def __init__(self, db: AsyncSession):
         self.db = db
 
-    # -------------------------
-    # Role
-    # -------------------------
-
-    def create_role(self, data: CreateRoleSchema) -> SystemRoles:
-        role = SystemRoles(
-            role_name=data.name,
-            description=data.description,
-        )
-
-        logger.info("Creating system role: %s", data.name)
-
+    async def create_role(self, role: SystemRoles) -> SystemRoles:
         try:
             self.db.add(role)
-            self.db.commit()
-            self.db.refresh(role)
-        except Exception:
-            self.db.rollback()
-            logger.exception("Failed to create system role")
+            await self.db.commit()
+            await self.db.refresh(role)
+            return role
+        except AppException:
             raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in SystemRoleRepo.create_role: %s", exc)
+            raise DatabaseInternalError() from exc
 
-        return role
+    async def get_role(self, role_name: str) -> SystemRoles | None:
+        try:
+            stmt = select(SystemRoles).where(SystemRoles.role_name == role_name)
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in SystemRoleRepo.get_role: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    def get_role(self, role_name: str) -> SystemRoles | None:
+    async def get_role_id(self, role_name: str) -> UUID | None:
+        try:
+            stmt = select(SystemRoles.id).where(SystemRoles.role_name == role_name)
+            result = await self.db.execute(stmt)
+            return result.scalar_one_or_none()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in SystemRoleRepo.get_role_id: %s", exc)
+            raise DatabaseInternalError() from exc
 
-        role = self.db.query(SystemRoles).filter(SystemRoles.role_name == role_name).first()
-        return role
+    async def get_role_by_id(self, role_id: UUID) -> SystemRoles | None:
+        try:
+            stmt = select(SystemRoles).where(SystemRoles.id == role_id)
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in SystemRoleRepo.get_role_by_id: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    def get_role_id(self, role_name: str) -> uuid.UUID | None:
-        return (
-            self.db.query(SystemRoles.id).filter(SystemRoles.role_name == role_name).scalar()
-        )
+    async def get_all_roles(self) -> List[SystemRoles]:
+        try:
+            stmt = select(SystemRoles)
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in SystemRoleRepo.get_all_roles: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    def get_role_by_id(self, role_id: uuid.UUID) -> SystemRoles | None:
-        return (
-            self.db.query(SystemRoles)
-            .filter(SystemRoles.id == role_id)
-            .first()
-        )
+    async def delete_role(self, role: SystemRoles) -> None:
+        try:
+            await self.db.delete(role)
+            await self.db.commit()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in SystemRoleRepo.delete_role: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    def get_all_roles(self) -> List[SystemRoles]:
-        return self.db.query(SystemRoles).all()
+    async def get_permission(self, permission_name: str) -> Permission | None:
+        try:
+            stmt = select(Permission).where(Permission.name == permission_name)
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in SystemRoleRepo.get_permission: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
 
-    def delete_role(self, role: SystemRoles) -> None:
-        self.db.delete(role)
-        self.db.commit()
-
-    # -------------------------
-    # Permission
-    # -------------------------
-
-    def get_permission(self, permission_name: str) -> Permission | None:
-        return (
-            self.db.query(Permission)
-            .filter(Permission.name == permission_name)
-            .first()
-        )
-
-    def get_all_system_permissions(self) -> List[Permission]:
-        return (
-            self.db.query(Permission)
-            .filter(
+    async def get_all_system_permissions(self) -> List[Permission]:
+        try:
+            stmt = select(Permission).where(
                 Permission.scope == PermissionScopEnumUpdate.SYSTEM
             )
-            .all()
-        )
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in SystemRoleRepo.get_all_system_permissions: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
 
-    # -------------------------
-    # Role Permission
-    # -------------------------
-
-    def create_role_permissions_system(
-            self,
-            role_permissions: list[SystemRolePermissions],
-    ):
-
-        for rp in role_permissions:
-            exists = (
-                self.db.query(SystemRolePermissions)
-                .filter(
-           SystemRolePermissions.system_roles_id == rp.system_roles_id,
+    async def create_role_permissions_system(
+        self,
+        role_permissions: List[SystemRolePermissions],
+    ) -> None:
+        try:
+            for rp in role_permissions:
+                stmt = select(SystemRolePermissions).where(
+                    SystemRolePermissions.system_roles_id == rp.system_roles_id,
                     SystemRolePermissions.permission_id == rp.permission_id,
                 )
-                .first()
+                res = await self.db.execute(stmt)
+                if not res.scalars().first():
+                    self.db.add(rp)
+            await self.db.commit()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in SystemRoleRepo.create_role_permissions_system: %s",
+                exc,
             )
+            raise DatabaseInternalError() from exc
 
-            if not exists:
-                self.db.add(rp)
-
-        self.db.commit()
-
-    # def create_role_permission(
-    #     self,
-    #     role_id: uuid.UUID,
-    #     permission_id: uuid.UUID,
-    # ) -> SystemRolePermissions:
-    #
-    #     role_permission = (
-    #         self.db.query(SystemRolePermissions)
-    #         .filter(
-    #             SystemRolePermissions.system_role_id == role_id,
-    #             SystemRolePermissions.permission_id == permission_id,
-    #         )
-    #         .first()
-    #     )
-    #
-    #     if role_permission:
-    #         return role_permission
-    #
-    #     role_permission = SystemRolePermissions(
-    #         system_role_id=role_id,
-    #         permission_id=permission_id,
-    #     )
-    #
-    #     self.db.add(role_permission)
-    #     self.db.commit()
-    #     self.db.refresh(role_permission)
-    #
-    #     return role_permission
-
-    def get_role_permissions(
-        self,
-        role_id: uuid.UUID,
-    ) -> List[str]:
-
-        role_permissions = (
-            self.db.query(SystemRolePermissions)
-            .filter(
-                SystemRolePermissions.system_role_id == role_id
+    async def get_role_permissions(self, role_id: UUID) -> List[str]:
+        try:
+            stmt = (
+                select(SystemRolePermissions)
+                .options(selectinload(SystemRolePermissions.permission))
+                .where(SystemRolePermissions.system_roles_id == role_id)
             )
-            .all()
-        )
+            result = await self.db.execute(stmt)
+            role_permissions = result.scalars().all()
+            return [rp.permission.name for rp in role_permissions if rp.permission]
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in SystemRoleRepo.get_role_permissions: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
 
-        return [
-            rp.permission.name
-            for rp in role_permissions
-        ]
-
-    def create_system_role(self,user_id: uuid.UUID,
-                           system_role_id: uuid.UUID) :
-        user_role = UserRole(
-                        user_id = user_id,
-                        system_roles_id = system_role_id
-                    )
-        self.db.add(user_role)
-        self.db.flush()
-        self.db.refresh(user_role)
-
-
-        return user_role
-
-
-
+    async def create_system_role(self, user_role: UserRole) -> UserRole:
+        try:
+            self.db.add(user_role)
+            await self.db.flush()
+            await self.db.refresh(user_role)
+            return user_role
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in SystemRoleRepo.create_system_role: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc

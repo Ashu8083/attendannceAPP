@@ -1,56 +1,74 @@
+from typing import List
 from uuid import UUID
-from sqlalchemy.orm import Session
-from sqlalchemy.sql.ddl import CreateSchema
 
-from app.schemas.payslip_schema import (PaySlipCreateSchema,
-                                        PaySlipUpdateSchema,
-                                        PayslipResponse)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from models import PaySlip
+from app.core.logging_config import logger
+from app.exceptions.exception import AppException
+from app.exceptions.sql_exception import DatabaseInternalError
+from app.models.payslip_model import PaySlip
+from app.schemas.payslip_schema import PaySlipUpdateSchema
 
 
 class PayslipRepo:
-
-    def __init__(self,
-                 db:Session,):
-
+    def __init__(self, db: AsyncSession):
         self.db = db
 
+    async def create_payslip(self, model: PaySlip) -> PaySlip:
+        try:
+            self.db.add(model)
+            await self.db.commit()
+            await self.db.refresh(model)
+            return model
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in PayslipRepo.create_payslip: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    def create_payslip(self,
-                       model : PaySlip):
+    async def update_payslip(self, schema: PaySlipUpdateSchema, model: PaySlip) -> PaySlip:
+        try:
+            for field, value in schema.model_dump(exclude_unset=True).items():
+                setattr(model, field, value)
+            self.db.add(model)
+            await self.db.commit()
+            await self.db.refresh(model)
+            return model
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in PayslipRepo.update_payslip: %s", exc)
+            raise DatabaseInternalError() from exc
 
-        self.db.add(model)
-        self.db.commit()
-        self.db.refresh(model)
-        return model
+    async def get_payslip_by_id(self, payslip_id: UUID) -> PaySlip | None:
+        try:
+            stmt = select(PaySlip).where(PaySlip.id == payslip_id)
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in PayslipRepo.get_payslip_by_id: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
 
-    def update_payslip(self,
-                       schema : PaySlipUpdateSchema ,
-                       model : PaySlip):
-
-        for feild,value in schema.model_dump.items():
-            setattr(model, feild, value)
-
-        self.db.add(model)
-        self.db.commit()
-        self.db.refresh(model)
-
-        return model
-
-
-    def get_payslip_by_id(self,
-                       payslip_id: UUID):
-
-        payslip_record = self.db.query(PaySlip).filter(PaySlip.id == payslip_id).first()
-        return payslip_record
-
-    def get_payslip_by_employee_id(self,
-                                   employee_id: UUID):
-
-        payslip_record = self.db.query(PaySlip).filter(
-            PaySlip.employee_id == employee_id
-        )
-        return payslip_record
-
-
+    async def get_payslip_by_employee_id(self, employee_id: UUID) -> List[PaySlip]:
+        try:
+            stmt = select(PaySlip).where(PaySlip.employee_id == employee_id)
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in PayslipRepo.get_payslip_by_employee_id: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc

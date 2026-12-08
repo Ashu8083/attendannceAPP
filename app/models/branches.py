@@ -94,3 +94,33 @@ class Branch(Base):
         "OrganisationRoles",
             back_populates="branch",
     )
+
+    payrolls = Relationship(
+        "PayRoll",
+        back_populates="branch",
+    )
+
+    payroll_rules = Relationship(
+        "OrganisationPayrollRule",
+        back_populates="branch",
+    )
+
+    payroll_logs = Relationship(
+        "OrganisationPayrollLogs",
+        back_populates="branch",
+    )
+
+    calendars = Relationship(
+        "OrganisationCalendar",
+        back_populates="branch",
+    )
+
+    leave_requests = Relationship(
+        "LeaveRequest",
+        back_populates="branch",
+    )
+
+    teams = Relationship(
+        "Team",
+        back_populates="branch",
+    )

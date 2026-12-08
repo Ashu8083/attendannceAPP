@@ -1,261 +1,420 @@
-import uuid
-from sqlite3 import IntegrityError
-from typing import Any
+from typing import List
 from uuid import UUID
 
-from sqlalchemy.orm import Session, InstrumentedAttribute
-from sqlalchemy import Select, select, func
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from app.models import Employee
-from app.models.employee_details_model import EmployeeDetails as ED, EmployeeDetails
-from app.schemas.employee_schema import *
-from app.models import Employee, EmployeeRoles
 from app.core.logging_config import logger
-
+from app.enums.employee_status import EmployeeStatus
+from app.exceptions.exception import AppException
+from app.exceptions.sql_exception import DatabaseInternalError
+from app.models import DepartmentModel, Employee, EmployeeDetails, EmployeeRoles, User
+from app.schemas.employee_schema import EmployeeDetailsUpdate as LegacyEmployeeDetailsUpdate
+from app.schemas.employee_schema_update import (
+    EmployeeDetailsUpdate,
+    EmployeeSearchFilter,
+    EmployeeUpdate,
+)
 
 
 class EmployeeRepo:
-
-    def __init__(self, db: Session):
+    def __init__(self, db: AsyncSession):
         self.db = db
 
-    # ====================================================================================================================
-    #         Generate Employee Code
-    # ====================================================================================================================
-
-    def generate_employee_code(self,organisation_id:uuid.UUID) -> str:
-        stmt = (
-            select(func.max(Employee.employee_code))
-            .where(Employee.organisation_id == organisation_id)
-        )
-        last_code = self.db.scalar(stmt)
-        if last_code is None:
-            return "EMP001"
-        number = int(last_code[3:]) + 1
-
-        return f"EMP{number:03d}"
-
-    # ====================================================================================================================
-    #        Check Employee Exist
-    # ====================================================================================================================
-
-    def check_existing_employee(self,employee_code:str,organisation_id : uuid.UUID) -> type[UUID] | None:
-        return self.db.query(Employee.id).filter(Employee.employee_code == employee_code,
-                                                 Employee.organisation_id == organisation_id).scalar()
-
-    def check_employee_exist_by_employee_id(self,employee_id : uuid.UUID,organisation_id  :uuid.UUID) -> type[UUID] | None:
-        return self.db.query(Employee.id).filter(Employee.id == employee_id,Employee.organisation_id == organisation_id).scalar()
-
-    def employee(self,employee_id : uuid.UUID,organisation_id :uuid.UUID) :
-        return self.db.query(Employee).filter(Employee.id == employee_id,Employee.organisation_id == organisation_id).scalar()
-    # ====================================================================================================================
-    #         Employee Create
-    # ====================================================================================================================
-
-    def createEmployee(self, user_id: uuid.UUID, employeedata: CreateEmployee, organisation_id: uuid.UUID):
-        logger.info(f"Trying to create Employee ")
-        employee = Employee(user_id=user_id,
-                            organisation_id=organisation_id,
-                            employee_code=employeedata.employee_code,
-                            department=employeedata.department,
-                            join_date=employeedata.join_date,
-                            )
-        self.db.add(employee)
-        self.db.flush()
-        self.db.refresh(employee)
-
-        logger.info(f"Employee with  employee code {employeedata.employee_code} added belong to organisation {organisation_id} ")
-
-        employee_details = ED(
-            employee_id=employee.id,
-            full_name=employeedata.full_name,
-            dob= employeedata.employee_details.dob,
-            gender=employeedata.employee_details.gender,
-            marital_status=employeedata.employee_details.marital_status,
-            address=employeedata.employee_details.address,
-            city=employeedata.employee_details.city,
-            state=employeedata.employee_details.state,
-        )
-        self.db.add(employee_details)
-
-        logger.info(f"Employee details add for  {employee.employee_code} ")
-        self.db.flush()
-
-        return employee
-
-    def create_employee_admin(self,user_id :uuid.UUID ,organisation_id: uuid.UUID,admin_schema: CreateAdminEmployee | None) -> type[Employee] | None:
-        logger.info(f"Trying to create Admin for organisation {organisation_id}")
-        employee_record = Employee(
-            user_id=user_id,
-            organisation_id=organisation_id,
-            employee_code=admin_schema.employee_code,
-            department=admin_schema.department,
-            join_date=admin_schema.join_date,
-
-        )
-        return employee_record
-
-    def get_employee_profile_image(self,employee_id):
-        logger.info(f"Trying to get profile image for employee {employee_id}")
-        employee_profile_image_url = (self.db.query(EmployeeDetails.employee_profile_image).
-                                      filter(EmployeeDetails.employee_id == employee_id).first())
-
-        return employee_profile_image_url
-
-
-
-    def add_employee_details(self,user_full_name : str,employee_details_schema : CreateEmployeeDetails, employee_id : UUID) -> type[EmployeeDetails] | None:
-        logger.info(f"Trying to add Employee details ")
-        employee_details = ED(
-            employee_id=employee_id,
-            full_name=user_full_name,
-            dob=employee_details_schema.dob,
-            gender=employee_details_schema.gender,
-            marital_status=employee_details_schema.marital_status,
-            address=employee_details_schema.address,
-            city=employee_details_schema.city,
-            state=employee_details_schema.state,
-
-        )
-        self.db.add(employee_details)
-        logger.info(f"Employee details add for")
-        self.db.flush()
-        return employee_details
-
-
-
-    def add_user_to_organisation(self, organisation_id: uuid.UUID, user_id: uuid.UUID,create_employee:CreateExistingEmployee | None) -> type[Employee] | None:
-        logger.info(f"Trying to add user to organisation {organisation_id}")
-        employee_record = Employee(
-            user_id=user_id,
-            organisation_id=organisation_id,
-            employee_code=create_employee.employee_code,
-
-        )
-        self.db.add(employee_record)
-        self.db.flush()
-
-        return employee_record
-    #employee details by Code
-    # ====================================================================================================================
-    #           Employee  fetch method
-    # ====================================================================================================================
-    def get_employee_by_employee_code(self, organisation_id: uuid, employee_code: str) -> type[Employee] | None:
-
-        employee = self.db.query(Employee).filter(Employee.organisation_id == organisation_id,
-                                                  Employee.employee_code == employee_code,
-                                                  Employee.employee_status == EmployeeStatus.ACTIVE).first()
-        if not employee:
-            raise ValueError("Employee code does not exist")
-
-        return employee
-
-
-    def     get_employee_by_employee_id(self, employee_id: uuid.UUID,organisation_id : uuid.UUID) -> type[Employee] | None:
-        return self.db.query(Employee).filter(Employee.id == employee_id,
-                                              Employee.organisation_id == organisation_id).first()
-
-    def get_employee_by_name(self, employee_name: str):
+    def _employee_options(self):
         return (
-            self.db.query(Employee)
-            .join(Employee.employee_details)
-            .filter(
-                EmployeeDetails.full_name.ilike(f"%{employee_name}%")
-            )
-            .all()
+            selectinload(Employee.organisation),
+            selectinload(Employee.branch),
+            selectinload(Employee.employee_details),
+            selectinload(Employee.user),
         )
-    def get_employee_by_department_name(self,department_name: str,organisation_id : uuid.UUID ) -> list[type[Employee]] | None:
-        return self.db.query(Employee).filter(Employee.department == department_name,
-                                              Employee.organisation_id== organisation_id).all()
 
-
-
-    def get_all_employee(self, organisation_id: uuid.UUID) -> list[type[Employee]]:
-        employee = self.db.query(Employee).filter(Employee.organisation_id == organisation_id).all()
-        return employee
-
-
-    def get_employee_id(self,organisation_id : uuid.UUID, employee_code: str):
-        employee_id = self.db.query(Employee.id).filter(Employee.organisation_id == organisation_id ,
-                                                        Employee.employee_code == employee_code).scalar()
-        return employee_id
-    def get_employee_by_user_id(self, user_id: uuid.UUID) -> type[Employee] | None:
-        return self.db.query(Employee).filter(Employee.user_id == user_id).first()
-
-    # ====================================================================================================================
-    #           Update The Employee Details and Status
-    # ====================================================================================================================
-
-    def update_employee_details(
-            self,
-            employee_code: str,
-            organisation_id: uuid.UUID,
-            employee_details: EmployeeDetailsUpdate
-    ) -> InstrumentedAttribute[Any] | None:
-
-        employee = self.get_employee_by_employee_code(organisation_id, employee_code)
-
-        if not employee:
-            return None
-
-        details = employee.employee_details
-
-        for field, value in employee_details.model_dump(exclude_unset=True).items():
-            setattr(details, field, value)
+    async def generate_employee_code(self, organisation_id: UUID) -> str:
         try:
-            self.db.commit()
-            self.db.refresh(details)
-        except Exception:
-            self.db.rollback()
-            logger.exception(f"Update employee details failed for {employee_code}")
+            stmt = select(func.max(Employee.employee_code)).where(
+                Employee.organisation_id == organisation_id
+            )
+            result = await self.db.execute(stmt)
+            last_code = result.scalar_one_or_none()
+            if last_code is None:
+                return "EMP001"
+            number = int(last_code[3:]) + 1
+            return f"EMP{number:03d}"
+        except AppException:
             raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.generate_employee_code: %s", exc)
+            raise DatabaseInternalError() from exc
 
-        return details
+    async def create_employee(self, employee: Employee) -> Employee:
+        try:
+            self.db.add(employee)
+            await self.db.flush()
+            await self.db.refresh(employee)
+            return employee
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.create_employee: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    def employee_update_status(self, organisation_id: uuid.UUID, employee_code, employee_status: EmployeeStatusUpdate):
-        employee = self.get_employee_by_employee_code(organisation_id=organisation_id, employee_code=employee_code)
-        if employee:
-            employee.employee_status = employee_status.employee_status
-            try:
-                self.db.commit()
-                self.db.refresh(employee)
-            except Exception:
-                self.db.rollback()
-                logger.exception(f"Update employee status failed for {employee_code}")
-                raise
-        return None
+    async def update_employee(self, employee: Employee, data: EmployeeUpdate) -> Employee:
+        try:
+            for field, value in data.model_dump(exclude_unset=True).items():
+                setattr(employee, field, value)
+            self.db.add(employee)
+            await self.db.commit()
+            await self.db.refresh(employee)
+            return employee
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.update_employee: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    # ====================================================================================================================
-    #           Admin Assign to employee
-    # ====================================================================================================================
+    async def update_employee_status(
+        self,
+        employee: Employee,
+        employee_status: EmployeeStatus,
+    ) -> Employee:
+        try:
+            employee.employee_status = employee_status
+            self.db.add(employee)
+            await self.db.commit()
+            await self.db.refresh(employee)
+            return employee
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.update_employee_status: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    def assign_admin(self, organisation_id: uuid.UUID, employee_code: str, organisation_role_id:uuid.UUID) :
-        stmt = select(Employee).where(Employee.organisation_id == organisation_id,
-                                             Employee.employee_code == employee_code)
+    async def create_employee_details(
+        self,
+        employee_details: EmployeeDetails,
+    ) -> EmployeeDetails:
+        try:
+            self.db.add(employee_details)
+            await self.db.flush()
+            await self.db.refresh(employee_details)
+            return employee_details
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.create_employee_details: %s", exc)
+            raise DatabaseInternalError() from exc
 
-        employee = self.db.execute(stmt).scalar()
-        employee.employee_roles.role_id = organisation_role_id
-        self.db.commit()
-        self.db.refresh(employee)
-        return employee
+    async def update_employee_details(
+        self,
+        employee_details: EmployeeDetails,
+        details_update: EmployeeDetailsUpdate | LegacyEmployeeDetailsUpdate,
+    ) -> EmployeeDetails:
+        try:
+            for field, value in details_update.model_dump(exclude_unset=True).items():
+                setattr(employee_details, field, value)
+            self.db.add(employee_details)
+            await self.db.commit()
+            await self.db.refresh(employee_details)
+            return employee_details
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.update_employee_details: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    def remove_admin(self, organisation_id: uuid.UUID, employee_code: uuid.UUID) :
-        stmt = select(Employee).where(Employee.organisation_id == organisation_id,
-                                      Employee.employee_code == employee_code)
-        employee = self.db.execute(stmt).scalar()
-        employee.employee_roles.role_id = None
-        employee.save()
-        self.db.commit()
-        self.db.refresh(employee)
-        return employee
+    async def employee_search_filter(
+        self,
+        employee_search: EmployeeSearchFilter,
+        organisation_id: UUID,
+    ) -> List[Employee]:
+        try:
+            stmt = (
+                select(Employee)
+                .options(*self._employee_options())
+                .where(Employee.organisation_id == organisation_id)
+            )
 
+            if employee_search.full_name:
+                stmt = stmt.join(Employee.user).where(
+                    User.full_name.ilike(f"%{employee_search.full_name}%")
+                )
 
-    def assign_role_repo(self, organisation_id: uuid.UUID, employee_code: str, organisation_role_id:uuid.UUID) :
-        stmt = select(Employee).where(Employee.organisation_id == organisation_id,
-                                             Employee.employee_code == employee_code)
+            if employee_search.department_id:
+                stmt = stmt.where(Employee.department_id == employee_search.department_id)
 
-        employee = self.db.execute(stmt).scalar()
-        employee.employee_roles.role_id = organisation_role_id
-        self.db.commit()
-        self.db.refresh(employee)
-        return employee
+            if employee_search.team_id:
+                stmt = stmt.where(Employee.team_id == employee_search.team_id)
+
+            if employee_search.organisation_branch_id:
+                stmt = stmt.where(
+                    Employee.organisation_branch_id == employee_search.organisation_branch_id
+                )
+
+            if employee_search.supervisor:
+                stmt = stmt.where(Employee.supervisor == employee_search.supervisor)
+
+            if employee_search.employee_code:
+                stmt = stmt.where(Employee.employee_code == employee_search.employee_code)
+
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.employee_search_filter: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def get_employee_by_id(self, employee_id: UUID) -> Employee | None:
+        try:
+            stmt = (
+                select(Employee)
+                .options(*self._employee_options())
+                .where(Employee.id == employee_id)
+            )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.get_employee_by_id: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def check_employee_exit(self, employee_id: UUID) -> UUID | None:
+        try:
+            stmt = select(Employee.id).where(Employee.id == employee_id)
+            result = await self.db.execute(stmt)
+            return result.scalar_one_or_none()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.check_employee_exit: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def check_existing_employee(
+        self,
+        employee_code: str,
+        organisation_id: UUID,
+    ) -> UUID | None:
+        try:
+            stmt = select(Employee.id).where(
+                Employee.employee_code == employee_code,
+                Employee.organisation_id == organisation_id,
+            )
+            result = await self.db.execute(stmt)
+            return result.scalar_one_or_none()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.check_existing_employee: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def check_employee_exist_by_employee_id(
+        self,
+        employee_id: UUID,
+        organisation_id: UUID,
+    ) -> UUID | None:
+        try:
+            stmt = select(Employee.id).where(
+                Employee.id == employee_id,
+                Employee.organisation_id == organisation_id,
+            )
+            result = await self.db.execute(stmt)
+            return result.scalar_one_or_none()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in EmployeeRepo.check_employee_exist_by_employee_id: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def get_employee_by_employee_id(
+        self,
+        employee_id: UUID,
+        organisation_id: UUID,
+    ) -> Employee | None:
+        try:
+            stmt = (
+                select(Employee)
+                .options(*self._employee_options())
+                .where(
+                    Employee.id == employee_id,
+                    Employee.organisation_id == organisation_id,
+                )
+            )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.get_employee_by_employee_id: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def get_employee_by_employee_code(
+        self,
+        organisation_id: UUID,
+        employee_code: str,
+    ) -> Employee | None:
+        try:
+            stmt = (
+                select(Employee)
+                .options(*self._employee_options())
+                .where(
+                    Employee.organisation_id == organisation_id,
+                    Employee.employee_code == employee_code,
+                    Employee.employee_status == EmployeeStatus.ACTIVE,
+                )
+            )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.get_employee_by_employee_code: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def get_employee_by_name(self, employee_name: str) -> List[Employee]:
+        try:
+            stmt = (
+                select(Employee)
+                .options(*self._employee_options())
+                .join(Employee.employee_details)
+                .where(EmployeeDetails.full_name.ilike(f"%{employee_name}%"))
+            )
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.get_employee_by_name: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def get_employee_by_department_name(
+        self,
+        department_name: str,
+        organisation_id: UUID,
+    ) -> List[Employee]:
+        try:
+            stmt = (
+                select(Employee)
+                .options(*self._employee_options())
+                .join(DepartmentModel, Employee.department_id == DepartmentModel.id)
+                .where(
+                    DepartmentModel.name == department_name,
+                    Employee.organisation_id == organisation_id,
+                )
+            )
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.get_employee_by_department_name: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def get_all_employee(self, organisation_id: UUID) -> List[Employee]:
+        try:
+            stmt = (
+                select(Employee)
+                .options(*self._employee_options())
+                .where(Employee.organisation_id == organisation_id)
+            )
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.get_all_employee: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def get_employee_id(
+        self,
+        organisation_id: UUID,
+        employee_code: str,
+    ) -> UUID | None:
+        try:
+            stmt = select(Employee.id).where(
+                Employee.organisation_id == organisation_id,
+                Employee.employee_code == employee_code,
+            )
+            result = await self.db.execute(stmt)
+            return result.scalar_one_or_none()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.get_employee_id: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def get_employee_by_user_id(self, user_id: UUID) -> Employee | None:
+        try:
+            stmt = (
+                select(Employee)
+                .options(*self._employee_options())
+                .where(Employee.user_id == user_id)
+            )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.get_employee_by_user_id: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def get_employee_profile_image(self, employee_id: UUID) -> str | None:
+        try:
+            stmt = select(EmployeeDetails.employee_profile_image).where(
+                EmployeeDetails.employee_id == employee_id
+            )
+            result = await self.db.execute(stmt)
+            return result.scalar_one_or_none()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.get_employee_profile_image: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def assign_employee_role(self, employee_role: EmployeeRoles) -> EmployeeRoles:
+        try:
+            self.db.add(employee_role)
+            await self.db.commit()
+            await self.db.refresh(employee_role)
+            return employee_role
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.assign_employee_role: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def remove_employee_roles(self, employee_id: UUID) -> None:
+        try:
+            stmt = delete(EmployeeRoles).where(EmployeeRoles.employee_id == employee_id)
+            await self.db.execute(stmt)
+            await self.db.commit()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeRepo.remove_employee_roles: %s", exc)
+            raise DatabaseInternalError() from exc

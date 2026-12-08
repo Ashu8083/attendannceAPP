@@ -28,6 +28,7 @@ class CreateEmployee(BaseModel) :
 
     department : str | None
     designation : str | None
+    organisation_branch_id : Optional[UUID] = None
     join_date : date
 
 
@@ -78,6 +79,7 @@ class EmployeeResponse(BaseModel):
 
     department: str | None = None
     designation: str | None = None
+    organisation_branch_id: Optional[UUID] = None
 
 
     join_date: date | None = None
@@ -149,4 +151,5 @@ class CreateAdminEmployee(BaseModel):
     employee_status: EmployeeStatus
     department: str | None
     designation: str | None
+    organisation_branch_id: Optional[UUID] = None
     join_date: date

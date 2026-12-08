@@ -1,43 +1,91 @@
+from typing import List
 from uuid import UUID
 
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging_config import logger
+from app.exceptions.exception import AppException
+from app.exceptions.sql_exception import DatabaseInternalError
 from app.models.shift_model import Shift
 
 
 class ShiftRepository:
-
-    def __init__(self, db: Session):
+    def __init__(self, db: AsyncSession):
         self.db = db
 
-    def create(self, shift: Shift) -> Shift:
-        self.db.add(shift)
-        self.db.commit()
-        self.db.refresh(shift)
-        return shift
+    async def create(self, shift: Shift) -> Shift:
+        try:
+            self.db.add(shift)
+            await self.db.commit()
+            await self.db.refresh(shift)
+            return shift
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in ShiftRepository.create: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    def get_by_id(self, shift_id: int) -> Shift | None:
-        return (
-            self.db.query(Shift)
-            .filter(Shift.id == shift_id)
-            .first()
-        )
+    async def get_by_id(self, shift_id: int) -> Shift | None:
+        try:
+            stmt = select(Shift).where(Shift.id == shift_id)
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in ShiftRepository.get_by_id: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    def get_all(self):
-        return self.db.query(Shift).all()
+    async def get_all(self) -> List[Shift]:
+        try:
+            stmt = select(Shift)
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in ShiftRepository.get_all: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    def get_by_organisation(self, organisation_id: UUID):
-        return (
-            self.db.query(Shift)
-            .filter(Shift.organisation_id == organisation_id)
-            .all()
-        )
+    async def get_by_organisation(self, organisation_id: UUID) -> List[Shift]:
+        try:
+            stmt = select(Shift).where(Shift.organisation_id == organisation_id)
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in ShiftRepository.get_by_organisation: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
 
-    def update(self, shift: Shift) -> Shift:
-        self.db.commit()
-        self.db.refresh(shift)
-        return shift
+    async def update(self, shift: Shift) -> Shift:
+        try:
+            self.db.add(shift)
+            await self.db.commit()
+            await self.db.refresh(shift)
+            return shift
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in ShiftRepository.update: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    def delete(self, shift: Shift):
-        self.db.delete(shift)
-        self.db.commit()
+    async def delete(self, shift: Shift) -> None:
+        try:
+            await self.db.delete(shift)
+            await self.db.commit()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in ShiftRepository.delete: %s", exc)
+            raise DatabaseInternalError() from exc

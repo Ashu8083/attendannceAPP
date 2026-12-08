@@ -1,78 +1,121 @@
-from sqlalchemy.orm import Session
-from uuid import  UUID
-from app.models.token import Token
+from typing import List
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.logging_config import logger
+from app.exceptions.exception import AppException
+from app.exceptions.sql_exception import DatabaseInternalError
+from app.models.token import Token
 
 
-class TokenRepo():
-    def __init__(self,db:Session):
+class TokenRepo:
+    def __init__(self, db: AsyncSession):
         self.db = db
 
-    def create(self,token: Token):
-        self.db.add(token)
-        return token
-
-    def get_user_active_token(
-            self,
-            user_id: UUID,
-            device_id: UUID
-    ):
-        logger.info(
-            f"Getting active token for user {user_id} with device {device_id}"
-        )
-        refresh_model = (
-            self.db.query(Token)
-            .filter(
-                Token.user_id == user_id,
-                Token.device_id == device_id,
-                Token.is_revoked.is_(False)
-            )
-            .first()
-        )
-        if not refresh_model:
-            logger.info(
-                f"No active token found for user {user_id} "
-                f"and device {device_id}"
-            )
-            return None
-        logger.info(
-            f"Active token found: {refresh_model.id}"
-        )
-        logger.info(
-            f"Token revoked: {refresh_model.is_revoked}"
-        )
-        return refresh_model
-
-
-    def get_user_tokens(self,user_id: UUID):
-        token = self.db.query(Token).filter(Token.user_id == user_id).all()
-        return token
-
-    def revoke_token(self,token: Token):
+    async def create(self, token: Token) -> Token:
         try:
             self.db.add(token)
-            self.db.commit()
-            self.db.refresh(token)
-            logger.info(f"revoked token {token.id}")
-        except Exception as e:
-            self.db.rollback()
-            logger.error("token revoke error {} for token {} ",format(e) ,format(token.id))
-        return token
-    def get_token_by_device_id(self,device_id: str):
-        return self.db.query(Token).filter(Token.device_id == device_id).first()
+            await self.db.flush()
+            await self.db.refresh(token)
+            return token
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in TokenRepo.create: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    def delete_by_token(self,token: Token):
-        self.db.delete(token)
-        self.db.commit()
-        return token
-    def update_token(self,token : Token):
-        self.db.commit()
-        return token
+    async def update(self, token: Token) -> Token:
+        try:
+            self.db.add(token)
+            await self.db.commit()
+            await self.db.refresh(token)
+            return token
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in TokenRepo.update: %s", exc)
+            raise DatabaseInternalError() from exc
 
+    async def flush_update(self, token: Token) -> Token:
+        try:
+            self.db.add(token)
+            await self.db.flush()
+            await self.db.refresh(token)
+            return token
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in TokenRepo.flush_update: %s", exc)
+            raise DatabaseInternalError() from exc
 
+    async def delete(self, token: Token) -> None:
+        try:
+            await self.db.delete(token)
+            await self.db.commit()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in TokenRepo.delete: %s", exc)
+            raise DatabaseInternalError() from exc
 
+    async def get_user_active_token(
+        self,
+        user_id: UUID,
+        device_id: UUID,
+    ) -> Token | None:
+        try:
+            stmt = select(Token).where(
+                Token.user_id == user_id,
+                Token.device_id == device_id,
+                Token.is_revoked.is_(False),
+            )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in TokenRepo.get_user_active_token: %s", exc)
+            raise DatabaseInternalError() from exc
 
+    async def get_user_tokens(self, user_id: UUID) -> List[Token]:
+        try:
+            stmt = select(Token).where(Token.user_id == user_id)
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in TokenRepo.get_user_tokens: %s", exc)
+            raise DatabaseInternalError() from exc
 
+    async def get_token_by_device_id(self, device_id: UUID) -> Token | None:
+        try:
+            stmt = select(Token).where(Token.device_id == device_id)
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in TokenRepo.get_token_by_device_id: %s", exc)
+            raise DatabaseInternalError() from exc
 
-
-
+    async def get_by_token(self, refresh_token: str) -> Token | None:
+        try:
+            stmt = select(Token).where(Token.refresh_token == refresh_token)
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in TokenRepo.get_by_token: %s", exc)
+            raise DatabaseInternalError() from exc

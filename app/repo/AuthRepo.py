@@ -1,73 +1,84 @@
-import uuid
-from sqlalchemy.orm import Session
-from datetime import datetime, date ,timedelta,time
+from datetime import date, datetime
+from uuid import UUID
 
-from app.repo.department_repo import DepartmentRepo
-from app.models.temp_otp_storage import TempOtpStorage
-from app.schemas.otp_schema import OTPSchema
-from app.exceptions.custom_exception import OtpInValid
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.logging_config import logger
+from app.exceptions.exception import AppException
+from app.exceptions.sql_exception import DatabaseInternalError
+from app.models.temp_otp_storage import TempOtpStorage
 
 
-class AuthRepo :
-    def __init__(self,db: Session):
-        self.db  = db
+class AuthRepo:
+    def __init__(self, db: AsyncSession):
+        self.db = db
 
-
-    def get_otp(self ,user_id : uuid.UUID ):
-        time = datetime.now().time()
-        otp =  self.db.query(TempOtpStorage).filter(TempOtpStorage.user_id == user_id,
-            TempOtpStorage.date == date.today(),
-            TempOtpStorage.is_expired == False,
-            TempOtpStorage.expire_time > time
-        ).first()
-        if otp is None:
-            logger.error("otp for user %s is not found",user_id)
-            raise OtpInValid
-            
-        otp.is_expired = True
+    async def create_otp(self, otp_record: TempOtpStorage) -> TempOtpStorage:
         try:
-            self.db.flush()
-            self.db.refresh(otp)
-        except Exception as e:
-            self.db.rollback()
-            logger.error(f"error deleting otp {e}")
-            raise e
-        return otp
+            self.db.add(otp_record)
+            await self.db.commit()
+            await self.db.refresh(otp_record)
+            return otp_record
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in AuthRepo.create_otp: %s", exc)
+            raise DatabaseInternalError() from exc
 
+    async def update_otp(self, otp_record: TempOtpStorage) -> TempOtpStorage:
+        try:
+            self.db.add(otp_record)
+            await self.db.flush()
+            await self.db.refresh(otp_record)
+            return otp_record
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in AuthRepo.update_otp: %s", exc)
+            raise DatabaseInternalError() from exc
 
+    async def commit_otp(self, otp_record: TempOtpStorage) -> TempOtpStorage:
+        try:
+            self.db.add(otp_record)
+            await self.db.commit()
+            await self.db.refresh(otp_record)
+            return otp_record
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in AuthRepo.commit_otp: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    def create_otp(self,user_id : uuid.UUID ,otp :str):
-        expire_time = (datetime.now() + timedelta(minutes=5)).time()
-
-
-        temp_otp : TempOtpStorage = self.db.query(TempOtpStorage).filter(TempOtpStorage.user_id == user_id).first()
-        logger.info( f"previous otp storge {temp_otp}")
-        if temp_otp :
-            temp_otp.otp = otp
-            temp_otp.date = date.today()
-            temp_otp.is_expired = False
-            temp_otp.expire_time = expire_time
-        if not temp_otp:
-            temp_otp = TempOtpStorage(
-                 otp = otp,
-                date= date.today(),
-                expire_time = expire_time,
-                user_id = user_id,
-                is_expired = False
+    async def get_active_otp(self, user_id: UUID) -> TempOtpStorage | None:
+        try:
+            current_time = datetime.now().time()
+            stmt = select(TempOtpStorage).where(
+                TempOtpStorage.user_id == user_id,
+                TempOtpStorage.date == date.today(),
+                TempOtpStorage.is_expired.is_(False),
+                TempOtpStorage.expire_time > current_time,
             )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in AuthRepo.get_active_otp: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def get_otp_by_user_id(self, user_id: UUID) -> TempOtpStorage | None:
         try:
-            self.db.add(temp_otp)
-            self.db.commit()
-            self.db.refresh(temp_otp)
-        except Exception as e:
-            self.db.rollback()
-            raise e
-        return temp_otp
-
-    def get_otp_by_email(self,email :str) :
-        return  self.db.query(TempOtpStorage).filter(TempOtpStorage.user_email == email).first()
-
-
-
-
+            stmt = select(TempOtpStorage).where(TempOtpStorage.user_id == user_id)
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in AuthRepo.get_otp_by_user_id: %s", exc)
+            raise DatabaseInternalError() from exc

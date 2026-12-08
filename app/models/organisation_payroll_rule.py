@@ -19,7 +19,7 @@ from sqlalchemy import (
     Index,
 )
 
-from sqlalchemy.orm import mapped_column, Mapped
+from sqlalchemy.orm import mapped_column, Mapped, relationship
 
 
 class OrganisationPayrollRule(Base, TimestampMixin):
@@ -48,6 +48,12 @@ class OrganisationPayrollRule(Base, TimestampMixin):
         SqlUUID,
         ForeignKey("organisation.id"),
         nullable=False,
+    )
+
+    organisation_branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        SqlUUID,
+        ForeignKey("branches.id"),
+        nullable=True,
     )
 
     # Payroll configuration
@@ -109,4 +115,9 @@ class OrganisationPayrollRule(Base, TimestampMixin):
         SqlUUID,
         ForeignKey("employees.id"),
         nullable=True,
+    )
+
+    branch = relationship(
+        "Branch",
+        back_populates="payroll_rules",
     )

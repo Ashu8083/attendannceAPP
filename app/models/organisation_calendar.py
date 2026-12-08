@@ -41,7 +41,10 @@ class OrganisationCalendar(Base,TimestampMixin):
     organisation = relationship(
         "Organisation",
         back_populates="organisation_calendar",
-
+    )
+    branch = relationship(
+        "Branch",
+        back_populates="calendars",
     )
     holidays = relationship(
         "Holidays",

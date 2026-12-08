@@ -1,22 +1,19 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
 
-from app.db.database import get_db
-from app.service.organisation_calender import (
-OrganisationCalendarService,
-)
-
+from app.core.response_helper import CommonJSONResponse
+from app.dependancy.service_dependancy import get_organisation_calendar_service
 from app.schemas.organisation_calendar import (
+    HolidayCreate,
+    HolidayQuery,
+    HolidayUpdate,
     OrganisationCalendarCreate,
     OrganisationCalendarUpdate,
-    HolidayCreate,
-    HolidayUpdate,
     OrganisationWorkScheduleCreate,
     OrganisationWorkScheduleUpdate,
 )
-from core.response_helper import CommonJSONResponse
+from app.service.organisation_calender import OrganisationCalendarService
 
 router = APIRouter(
     prefix="/organisation-calendar",
@@ -24,182 +21,111 @@ router = APIRouter(
 )
 
 
-# =========================================================
-# CALENDAR
-# =========================================================
-
 @router.post(
     "/{organisation_id}",
     status_code=status.HTTP_201_CREATED,
 )
-def create_calendar(
+async def create_calendar(
     organisation_id: uuid.UUID,
     data: OrganisationCalendarCreate,
-    service: OrganisationCalendarService = Depends(get_db),
+    service: OrganisationCalendarService = Depends(get_organisation_calendar_service),
 ):
-    organisation_calendar = service.create_calendar(
+    organisation_calendar = await service.create_calendar(
         organisation_id=organisation_id,
         data=data,
     )
-
     return CommonJSONResponse(
         status_code=status.HTTP_201_CREATED,
         content=organisation_calendar,
-        
     )
 
 
-@router.get(
-    "/{organisation_id}",
-)
-def get_calendar(
+@router.get("/{organisation_id}")
+async def get_calendar(
     organisation_id: uuid.UUID,
-    db: Session = Depends(get_db),
+    service: OrganisationCalendarService = Depends(get_organisation_calendar_service),
 ):
-    service = OrganisationCalendarService(db)
-
     try:
-        return service.get_calendar(
-            organisation_id
-        )
+        return await service.get_calendar(organisation_id)
     except ValueError as e:
-        raise HTTPException(
-            status_code=404,
-            detail=str(e),
-        )
+        raise HTTPException(status_code=404, detail=str(e))
 
 
-@router.patch(
-    "/{organisation_id}",
-)
-def update_calendar(
+@router.patch("/{organisation_id}")
+async def update_calendar(
     organisation_id: uuid.UUID,
     data: OrganisationCalendarUpdate,
-    db: Session = Depends(get_db),
+    service: OrganisationCalendarService = Depends(get_organisation_calendar_service),
 ):
-    service = OrganisationCalendarService(db)
-
     try:
-        return service.update_calendar(
-            organisation_id=organisation_id,
-            data=data,
-        )
+        return await service.update_calendar(organisation_id=organisation_id, data=data)
     except ValueError as e:
-        raise HTTPException(
-            status_code=404,
-            detail=str(e),
-        )
+        raise HTTPException(status_code=404, detail=str(e))
 
-
-# =========================================================
-# HOLIDAYS
-# =========================================================
 
 @router.post(
     "/{calendar_id}/holidays",
     status_code=status.HTTP_201_CREATED,
 )
-def create_holiday(
+async def create_holiday(
     calendar_id: uuid.UUID,
     data: HolidayCreate,
-    db: Session = Depends(get_db),
+    service: OrganisationCalendarService = Depends(get_organisation_calendar_service),
 ):
-    service = OrganisationCalendarService(db)
-
-    return service.create_holiday(
-        calendar_id=calendar_id,
-        data=data,
-    )
+    return await service.create_holiday(calendar_id=calendar_id, data=data)
 
 
-@router.get(
-    "/{organisation_id}/holidays",
-)
-def get_holidays(
+@router.get("/{organisation_id}/holidays")
+async def get_holidays(
     organisation_id: uuid.UUID,
-    db: Session = Depends(get_db),
+    query: HolidayQuery = Depends(),
+    service: OrganisationCalendarService = Depends(get_organisation_calendar_service),
 ):
-    service = OrganisationCalendarService(db)
-
-    return service.get_holidays(
-        organisation_id
-    )
+    return await service.get_holidays(query=query, organisation_id=organisation_id)
 
 
-@router.patch(
-    "/holidays/{holiday_id}",
-)
-def update_holiday(
+@router.patch("/holidays/{holiday_id}")
+async def update_holiday(
     holiday_id: uuid.UUID,
     data: HolidayUpdate,
-    db: Session = Depends(get_db),
+    service: OrganisationCalendarService = Depends(get_organisation_calendar_service),
 ):
-    service = OrganisationCalendarService(db)
-
     try:
-        return service.update_holiday(
-            holiday_id=holiday_id,
-            data=data,
-        )
+        return await service.update_holiday(holiday_id=holiday_id, data=data)
     except ValueError as e:
-        raise HTTPException(
-            status_code=404,
-            detail=str(e),
-        )
+        raise HTTPException(status_code=404, detail=str(e))
 
-
-# =========================================================
-# WORK SCHEDULE
-# =========================================================
 
 @router.post(
     "/{calendar_id}/work-schedule",
     status_code=status.HTTP_201_CREATED,
 )
-def create_work_schedule(
+async def create_work_schedule(
     calendar_id: uuid.UUID,
     data: OrganisationWorkScheduleCreate,
-    db: Session = Depends(get_db),
+    service: OrganisationCalendarService = Depends(get_organisation_calendar_service),
 ):
-    service = OrganisationCalendarService(db)
-
-    return service.create_work_schedule(
-        calendar_id=calendar_id,
-        data=data,
-    )
+    return await service.create_work_schedule(calendar_id=calendar_id, data=data)
 
 
-@router.get(
-    "/{organisation_id}/work-schedule",
-)
-def get_work_schedule(
+@router.get("/{organisation_id}/work-schedule")
+async def get_work_schedule(
     organisation_id: uuid.UUID,
-    db: Session = Depends(get_db),
+    service: OrganisationCalendarService = Depends(get_organisation_calendar_service),
 ):
-    service = OrganisationCalendarService(db)
-
-    return service.get_work_schedule(
-        organisation_id
-    )
+    return await service.get_work_schedule(organisation_id)
 
 
-@router.patch(
-    "/work-schedule/{work_schedule_id}",
-)
-def update_work_schedule(
+@router.patch("/work-schedule/{work_schedule_id}")
+async def update_work_schedule(
     work_schedule_id: uuid.UUID,
     data: OrganisationWorkScheduleUpdate,
-    db: Session = Depends(get_db),
+    service: OrganisationCalendarService = Depends(get_organisation_calendar_service),
 ):
-    service = OrganisationCalendarService(db)
-
     try:
-        return service.update_work_schedule(
+        return await service.update_work_schedule(
             work_schedule_id=work_schedule_id,
             data=data,
         )
     except ValueError as e:
-        raise HTTPException(
-            status_code=404,
-            detail=str(e),
-        )
+        raise HTTPException(status_code=404, detail=str(e))

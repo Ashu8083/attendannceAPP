@@ -92,6 +92,6 @@ class PaySlip(Base, TimestampMixin):
         nullable=True,
     )
     employee = relationship(
-        "Employees",
+        "Employee",
         backref="payslips",
     )

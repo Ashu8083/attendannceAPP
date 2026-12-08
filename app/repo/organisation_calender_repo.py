@@ -1,222 +1,300 @@
-from dateutil.relativedelta import relativedelta
-from sqlalchemy.orm import Session
-from app.models import OrganisationCalendar, Holidays, OrganisationWorkSchedule
+from datetime import date
 from uuid import UUID
 
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from datetime import date,time,datetime
-from uuid import UUID
-from sqlalchemy.orm import Session
-
-from app.models import (
-    OrganisationCalendar,
-    Holidays,
-    OrganisationWorkSchedule,
-)
+from app.core.logging_config import logger
+from app.exceptions.exception import AppException
+from app.exceptions.sql_exception import DatabaseInternalError
+from app.models import Holidays, OrganisationCalendar, OrganisationWorkSchedule
 from app.schemas.organisation_calendar import (
-    OrganisationCalendarUpdate,
     HolidayUpdate,
-    OrganisationWorkScheduleUpdate, HolidayQuery,
+    OrganisationCalendarUpdate,
+    OrganisationWorkScheduleUpdate,
 )
 
 
 class OrganisationCalendarRepo:
-
-    def __init__(self, db: Session):
+    def __init__(self, db: AsyncSession):
         self.db = db
 
-    # -------------------------
-    # CREATE
-    # -------------------------
-
-    def create_organisation_calendar(
-        self,
-        organisation: OrganisationCalendar
-    ):
-        self.db.add(organisation)
-        self.db.commit()
-        self.db.refresh(organisation)
-
-        return organisation
-
-    def create_organisation_holiday_calendar(
-        self,
-        holiday: Holidays
-    ):
-        self.db.add(holiday)
-        self.db.commit()
-        self.db.refresh(holiday)
-
-        return holiday
-
-    def create_organisation_work_schedule(
-        self,
-        work_schedule: OrganisationWorkSchedule
-    ):
-        self.db.add(work_schedule)
-        self.db.commit()
-        self.db.refresh(work_schedule)
-
-        return work_schedule
-
-    # -------------------------
-    # GET
-    # -------------------------
-
-    def get_organisation_calendar_by_id(
-        self,
-        organisation_id: UUID
-    ):
-        return (
-            self.db.query(OrganisationCalendar)
-            .filter(
-                OrganisationCalendar.organisation_id == organisation_id
-            )
-            .first()
-        )
-
-    def get_organisation_holiday_calendar_by_id(
-        self,
-        organisation_id: UUID
-    ):
-        return (
-            self.db.query(Holidays)
-            .join(
-                OrganisationCalendar,
-                Holidays.organisation_calender_id ==
-                OrganisationCalendar.id
-            )
-            .filter(
-                OrganisationCalendar.organisation_id == organisation_id
-            )
-            .all()
-        )
-
-    def get_organisation_work_schedule_by_id(
-        self,
-        organisation_id: UUID
-    ):
-        return (
-            self.db.query(OrganisationWorkSchedule)
-            .join(
-                OrganisationCalendar,
-                OrganisationWorkSchedule.calendar_id ==
-                OrganisationCalendar.id
-            )
-            .filter(
-                OrganisationCalendar.organisation_id == organisation_id
-            )
-            .all()
-        )
-
-    def get_holidays_by_month_and_year(
-            self,
-            year: int,
-            month: int | None,
-            page: int,
-            limit: int,
-            organisation_id: UUID,
-    ):
-         query_for_holidays = (self.db.query(Holidays).filter(Holidays).join(
-            OrganisationCalendar,
-            Holidays.organisation_calender_id == OrganisationCalendar.id)
-            .filter(OrganisationCalendar.organisation_id == organisation_id))
-
-         year = date.today().year
-
-         if month:
-
-            start_date = date(year,month,1)
-            if month == 12:
-                end_date = date(year + 1, 1, 1)
-            else:
-                end_date = date(year,month, 2)
-            query_for_holidays = query_for_holidays.filter(
-                Holidays.holidays_date >= start_date,
-                Holidays.holidays_date <= end_date
-            )
-         else:
-             # Entire year
-             start_date = date(year, 1, 1)
-             end_date = date(year + 1, 1)
-
-             query_for_holidays = query_for_holidays.filter(
-                 Holidays.holidays_date >= start_date,
-                 Holidays.holidays_date < end_date
-             )
-
-         total = query_for_holidays.count()
-         offset = (page - 1) * limit
-
-         holidays = (
-             query_for_holidays
-             .order_by(Holidays.holidays_date.asc())
-             .offset(offset)
-             .limit(limit)
-             .all()
-         )
-
-         return holidays,total
-
-    # -------------------------
-    # UPDATE CALENDAR
-    # -------------------------
-
-    def update_organisation_calendar(
+    async def create_organisation_calendar(
         self,
         organisation: OrganisationCalendar,
-        update_data: OrganisationCalendarUpdate
-    ):
-        data = update_data.model_dump(
-            exclude_unset=True
-        )
+    ) -> OrganisationCalendar:
+        try:
+            self.db.add(organisation)
+            await self.db.commit()
+            await self.db.refresh(organisation)
+            return organisation
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationCalendarRepo.create_organisation_calendar: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
 
-        for field, value in data.items():
-            setattr(organisation, field, value)
-
-        self.db.commit()
-        self.db.refresh(organisation)
-
-        return organisation
-
-    # -------------------------
-    # UPDATE HOLIDAY
-    # -------------------------
-
-    def update_organisation_holiday_calendar(
+    async def create_organisation_holiday_calendar(
         self,
         holiday: Holidays,
-        update_data: HolidayUpdate
-    ):
-        data = update_data.model_dump(
-            exclude_unset=True
-        )
+    ) -> Holidays:
+        try:
+            self.db.add(holiday)
+            await self.db.commit()
+            await self.db.refresh(holiday)
+            return holiday
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationCalendarRepo.create_organisation_holiday_calendar: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
 
-        for field, value in data.items():
-            setattr(holiday, field, value)
-
-        self.db.commit()
-        self.db.refresh(holiday)
-
-        return holiday
-
-    # -------------------------
-    # UPDATE WORK SCHEDULE
-    # -------------------------
-
-    def update_organisation_work_schedule(
+    async def create_organisation_work_schedule(
         self,
         work_schedule: OrganisationWorkSchedule,
-        update_data: OrganisationWorkScheduleUpdate
+    ) -> OrganisationWorkSchedule:
+        try:
+            self.db.add(work_schedule)
+            await self.db.commit()
+            await self.db.refresh(work_schedule)
+            return work_schedule
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationCalendarRepo.create_organisation_work_schedule: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def get_organisation_calendar_by_id(
+        self,
+        organisation_id: UUID,
+    ) -> OrganisationCalendar | None:
+        try:
+            stmt = select(OrganisationCalendar).where(
+                OrganisationCalendar.organisation_id == organisation_id
+            )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationCalendarRepo.get_organisation_calendar_by_id: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def get_organisation_holiday_calendar_by_id(
+        self,
+        organisation_id: UUID,
+    ) -> list[Holidays]:
+        try:
+            stmt = (
+                select(Holidays)
+                .join(
+                    OrganisationCalendar,
+                    Holidays.organisation_calender_id == OrganisationCalendar.id,
+                )
+                .where(OrganisationCalendar.organisation_id == organisation_id)
+            )
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationCalendarRepo.get_organisation_holiday_calendar_by_id: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def get_organisation_work_schedule_by_id(
+        self,
+        organisation_id: UUID,
+    ) -> list[OrganisationWorkSchedule]:
+        try:
+            stmt = (
+                select(OrganisationWorkSchedule)
+                .join(
+                    OrganisationCalendar,
+                    OrganisationWorkSchedule.calendar_id == OrganisationCalendar.id,
+                )
+                .where(OrganisationCalendar.organisation_id == organisation_id)
+            )
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationCalendarRepo.get_organisation_work_schedule_by_id: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def get_holidays_by_month_and_year(
+        self,
+        year: int,
+        month: int | None,
+        page: int,
+        limit: int,
+        organisation_id: UUID,
     ):
-        data = update_data.model_dump(
-            exclude_unset=True
-        )
+        try:
+            base_stmt = (
+                select(Holidays)
+                .join(
+                    OrganisationCalendar,
+                    Holidays.organisation_calender_id == OrganisationCalendar.id,
+                )
+                .where(OrganisationCalendar.organisation_id == organisation_id)
+            )
 
-        for field, value in data.items():
-            setattr(work_schedule, field, value)
+            if month:
+                start_date = date(year, month, 1)
+                end_date = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+            else:
+                start_date = date(year, 1, 1)
+                end_date = date(year + 1, 1, 1)
 
-        self.db.commit()
-        self.db.refresh(work_schedule)
+            base_stmt = base_stmt.where(
+                Holidays.holidays_date >= start_date,
+                Holidays.holidays_date < end_date,
+            )
 
-        return work_schedule
+            count_stmt = select(func.count()).select_from(base_stmt.subquery())
+            total_res = await self.db.execute(count_stmt)
+            total = total_res.scalar_one() or 0
+
+            offset = (page - 1) * limit
+            paged_stmt = (
+                base_stmt.order_by(Holidays.holidays_date.asc())
+                .offset(offset)
+                .limit(limit)
+            )
+            holidays_res = await self.db.execute(paged_stmt)
+            return list(holidays_res.scalars().all()), total
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationCalendarRepo.get_holidays_by_month_and_year: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def get_holiday_by_id(self, holiday_id: UUID) -> Holidays | None:
+        try:
+            stmt = select(Holidays).where(Holidays.id == holiday_id)
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationCalendarRepo.get_holiday_by_id: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def get_work_schedule_by_id(
+        self,
+        work_schedule_id: UUID,
+    ) -> OrganisationWorkSchedule | None:
+        try:
+            stmt = select(OrganisationWorkSchedule).where(
+                OrganisationWorkSchedule.id == work_schedule_id
+            )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationCalendarRepo.get_work_schedule_by_id: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def update_organisation_calendar(
+        self,
+        organisation: OrganisationCalendar,
+        update_data: OrganisationCalendarUpdate,
+    ) -> OrganisationCalendar:
+        try:
+            for field, value in update_data.model_dump(exclude_unset=True).items():
+                setattr(organisation, field, value)
+            self.db.add(organisation)
+            await self.db.commit()
+            await self.db.refresh(organisation)
+            return organisation
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationCalendarRepo.update_organisation_calendar: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def update_organisation_holiday_calendar(
+        self,
+        holiday: Holidays,
+        update_data: HolidayUpdate,
+    ) -> Holidays:
+        try:
+            for field, value in update_data.model_dump(exclude_unset=True).items():
+                setattr(holiday, field, value)
+            self.db.add(holiday)
+            await self.db.commit()
+            await self.db.refresh(holiday)
+            return holiday
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationCalendarRepo.update_organisation_holiday_calendar: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def update_organisation_work_schedule(
+        self,
+        work_schedule: OrganisationWorkSchedule,
+        update_data: OrganisationWorkScheduleUpdate,
+    ) -> OrganisationWorkSchedule:
+        try:
+            for field, value in update_data.model_dump(exclude_unset=True).items():
+                setattr(work_schedule, field, value)
+            self.db.add(work_schedule)
+            await self.db.commit()
+            await self.db.refresh(work_schedule)
+            return work_schedule
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationCalendarRepo.update_organisation_work_schedule: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc

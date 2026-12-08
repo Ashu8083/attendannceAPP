@@ -1,31 +1,54 @@
-from app.repo.department_repo  import DepartmentRepo
-from app.schemas.department_schema import  DepartmentCreate
-import uuid
+from uuid import UUID
+
+from app.enums.departement_status import DepartmentStatusEnum
+from app.models.department_model import DepartmentModel
+from app.repo.department_repo import DepartmentRepo
+from app.schemas.department_schema import DepartmentCreate, DepartmentUpdate
 
 
 class DepartmentService:
-    def __init__(self , department_repo: DepartmentRepo):
+    def __init__(self, department_repo: DepartmentRepo):
         self.department_repo = department_repo
 
-    def get_all_department(self,organisation_id : uuid.UUID):
-        return  self.department_repo.get_all_depertment(organisation_id)
+    async def get_all_department(self, organisation_id: UUID):
+        return await self.department_repo.get_all(organisation_id)
 
-    def get_department(self,department_name : str , organisation_id : uuid.UUID):
-        return self.department_repo.get_department(department_name ,organisation_id)
+    async def get_department(self, department_name: str, organisation_id: UUID):
+        return await self.department_repo.get_by_name(department_name, organisation_id)
 
-    def create_department(self,departmentSchema : DepartmentCreate , organisation_id : uuid.UUID):
+    async def create_department(
+        self,
+        departmentSchema: DepartmentCreate,
+        organisation_id: UUID,
+        department_head: UUID | None = None,
+    ):
+        existing = await self.department_repo.get_by_name(
+            departmentSchema.name,
+            organisation_id=organisation_id,
+        )
+        if existing:
+            raise Exception("Department already exists")
 
-        department = self.department_repo.get_department(departmentSchema.name,organisation_id = organisation_id )
-        if  department:
-            raise Exception('Department already exists')
-        return  self.department_repo.create_departments(departmentSchema,organisation_id)
+        department = DepartmentModel(
+            name=departmentSchema.name,
+            organisation_id=organisation_id,
+            branch_id=departmentSchema.branch_id,
+            department_head=department_head,
+            department_status=DepartmentStatusEnum.ACTIVATE,
+        )
+        return await self.department_repo.create(department)
 
-    def update_department(self,department_id : uuid.UUID , department_name : str):
-
-        return
-    def soft_delete_department(self,department_name:str,organisation_id : uuid.UUID):
-        department = self.department_repo.get_department(department_name,organisation_id = organisation_id )
+    async def update_department(self, department_id: int, update_data: DepartmentUpdate):
+        department = await self.department_repo.get_by_id(department_id)
         if not department:
-            raise Exception('Department does not exist')
-        return self.department_repo.soft_delete_department(department_name,organisation_id)
+            raise Exception("Department does not exist")
+        return await self.department_repo.update(department, update_data)
 
+    async def soft_delete_department(self, department_name: str, organisation_id: UUID):
+        department = await self.department_repo.get_by_name(
+            department_name,
+            organisation_id=organisation_id,
+        )
+        if not department:
+            raise Exception("Department does not exist")
+        return await self.department_repo.update_status(department, DepartmentStatusEnum.DELETED)

@@ -31,8 +31,8 @@ class TestAttendanceService:
         mock_extract.return_value = [0.1]
         mock_match.return_value = (0.85, 0.9)
         employee_repo.get_employee_by_employee_id.return_value = employee
-        attendance_repo.today_attendance_employee_is_punch_in.return_value = None
-        attendance_repo.punch_in.return_value = attendance
+        attendance_repo.get_today_punch_in.return_value = None
+        attendance_repo.create.return_value = attendance
         attendance_service.file_service.save_attendance_image.return_value = "uploads/test.jpg"
 
         result_attendance, storage_path = asyncio.run(
@@ -77,7 +77,7 @@ class TestAttendanceService:
             organisation_id,
     ):
         employee_repo.get_employee_by_employee_id.return_value = employee
-        attendance_repo.today_attendance_employee_is_punch_in.return_value = object()
+        attendance_repo.get_today_punch_in.return_value = object()
 
         with pytest.raises(TodayAttendanceAlreadyTaken):
             asyncio.run(
@@ -110,8 +110,9 @@ class TestAttendanceService:
         mock_extract.return_value = [0.1]
         mock_match.return_value = (0.85, 0.9)
         employee_repo.get_employee_by_employee_id.return_value = employee
-        attendance_repo.today_attendacnce_employee_is_punch_out.return_value = None
-        attendance_repo.punch_out.return_value = attendance
+        attendance_repo.get_today_punch_out.return_value = None
+        attendance_repo.get_employee_today_attendance.return_value = attendance
+        attendance_repo.flush_update.return_value = attendance
         attendance_service.file_service.save_attendance_image.return_value = "uploads/test_out.jpg"
 
         result_attendance, storage_path = asyncio.run(

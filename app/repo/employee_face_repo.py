@@ -1,56 +1,78 @@
+from typing import List
 from uuid import UUID
-from sqlalchemy.orm import Session
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging_config import logger
+from app.exceptions.exception import AppException
+from app.exceptions.sql_exception import DatabaseInternalError
 from app.models.employee_face_model import EmployeeFaceModel
-from app.schemas.employee_schema import CreateEmployeeFaceRecord
 
 
 class EmployeeFaceRepo:
-    def __init__(self, db : Session):
+    def __init__(self, db: AsyncSession):
         self.db = db
 
-    def create_employee_face_record (self, employee_id : UUID , embedding  : list[float]) -> EmployeeFaceModel:
-
-        employee_id = employee_id
-        embedding = embedding
-
-        employee_face_record = EmployeeFaceModel(
-            employee_id = employee_id,
-            embedding = embedding
-
-        )
+    async def create(self, face_record: EmployeeFaceModel) -> EmployeeFaceModel:
         try:
-            self.db.add(employee_face_record)
-            self.db.commit()
-            self.db.refresh(employee_face_record)
-        except Exception as e:
-            logger.error(f"error while creating employee face record{e}")
-            self.db.rollback()
-            raise e
+            self.db.add(face_record)
+            await self.db.commit()
+            await self.db.refresh(face_record)
+            return face_record
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeFaceRepo.create: %s", exc)
+            raise DatabaseInternalError() from exc
 
-        return employee_face_record
-
-    def get_employee_face_record (self, employee_id) :
-        employee_face_record = self.db.query(EmployeeFaceModel.embedding).filter(EmployeeFaceModel.employee_id == employee_id).scalar()
-
-
-        return employee_face_record
-
-    def update_employee_face_record(self, employee_id : UUID ,employee_face_embedding : list[float]) -> EmployeeFaceModel :
-        employee_face_record = self.db.query(EmployeeFaceModel).filter(EmployeeFaceModel.employee_id == employee_id).first()
-
-        employee_face_record.embedding = employee_face_embedding
+    async def update(self, face_record: EmployeeFaceModel) -> EmployeeFaceModel:
         try:
-            self.db.commit()
-            self.db.refresh(employee_face_record)
-            return employee_face_record
-        except Exception as e:
-            logger.error(f"error while updating employee face record{e}")
-            self.db.rollback()
-            raise e
+            self.db.add(face_record)
+            await self.db.commit()
+            await self.db.refresh(face_record)
+            return face_record
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in EmployeeFaceRepo.update: %s", exc)
+            raise DatabaseInternalError() from exc
 
+    async def get_by_employee_id(self, employee_id: UUID) -> EmployeeFaceModel | None:
+        try:
+            stmt = select(EmployeeFaceModel).where(
+                EmployeeFaceModel.employee_id == employee_id
+            )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in EmployeeFaceRepo.get_by_employee_id: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
 
-
-
+    async def get_embedding_by_employee_id(
+        self,
+        employee_id: UUID,
+    ) -> List[float] | None:
+        try:
+            stmt = select(EmployeeFaceModel.embedding).where(
+                EmployeeFaceModel.employee_id == employee_id
+            )
+            result = await self.db.execute(stmt)
+            return result.scalar_one_or_none()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in EmployeeFaceRepo.get_embedding_by_employee_id: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc

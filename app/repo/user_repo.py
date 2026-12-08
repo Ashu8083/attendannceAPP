@@ -1,104 +1,160 @@
-from sqlalchemy.orm import Session,joinedload
+from typing import List
+from uuid import UUID
 
-from app.models import Employee
-from app.models.user_models import User
-import uuid
-from app.enums.role_enums import UserRole
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from app.enums.user_status_enums import UserStatus
-
-from app.repo.organisation_repo import Organisation
-from app.schemas.user import UserCreation,UserUpdate
-from app.repo.organisation_repo import OrganisationRepo
-from app.repo.user_device_repo import UserDeviceDetailRepo
-from app.enums.role_enums import UserRoleUpdated
-from app.exceptions.custom_exception import UserNotFound
-from app.enums.scops import AccountType
 from app.core.logging_config import logger
+from app.enums.scops import AccountType
+from app.enums.user_status_enums import UserStatus
+from app.exceptions.exception import AppException
+from app.exceptions.sql_exception import DatabaseInternalError
+from app.models.employee_models import Employee
+from app.models.employee_role import EmployeeRoles
+from app.models.organisation_role import OrganisationRoles
+from app.models.organisation_role_permission import OrganisationLevelRolePermissions
+from app.models.system_role_permission import SystemRolePermissions
+from app.models.system_roles import SystemRoles
+from app.models.user_models import User
+from app.models.user_role import UserRole
+from app.schemas.user import UserStatusUpdate, UserUpdate
 
 
-
-#for adding organisation admin only
-# repo are only made for communicate with db 
 class UserRepo:
-
-    def __init__(self , db : Session):
+    def __init__(self, db: AsyncSession):
         self.db = db
 
-    def get_user_by_email(self,user_email : str):
-        user = self.db.query(User).filter(User.email ==user_email).first()
-        return user
-
-
-    def get_user(self, user_id: uuid.UUID):
+    def _auth_options(self):
         return (
-            self.db.query(User)
-            .options(
-                joinedload(User.employee)
-                .joinedload(Employee.role)
-            )
-            .filter(User.id == user_id, User.status == UserStatus.ACTIVE)
-            .first()
+            selectinload(User.employee)
+            .selectinload(Employee.employee_roles)
+            .selectinload(EmployeeRoles.role)
+            .selectinload(OrganisationRoles.organisation_role_permissions)
+            .selectinload(OrganisationLevelRolePermissions.permission),
+            selectinload(User.user_role)
+            .selectinload(UserRole.system_roles)
+            .selectinload(SystemRoles.system_role_permissions)
+            .selectinload(SystemRolePermissions.permission),
         )
 
-    def get_users_by_account_scope(self,account_scope : str):
-        return (
-            self.db.query(User).filter(User.account_type == account_scope).all()
-        )
-
-
-    def create_organisation_user(self,full_name,email,organisation_id):
-            user = User(
-                 full_name = full_name,
-                 email = email,
-                 organisation_id = organisation_id,
-                 account_type = AccountType.SYSTEM,
-                 status = UserStatus.ACTIVE
-            )
-            logger.info("Trying to creating user for Employee with Info %s",user)
-            self.db.add(user)
-            self.db.flush()
-            return user
-        
-    def create_user(self,data:UserCreation,organisation_id):
-            
-            user = User(
-                 full_name = data.full_name,
-                 organisation_id = organisation_id,
-                 email = data.email,
-                 account_type = data.account_type,
-            )
-            self.db.add(user)
-            self.db.flush()
-            return user
-
-    def updateUser(self,data:UserUpdate):
-        user =  self.db.query(User).filter(User.full_name == data.email).first()
-        update_data = data.model_dump(exclude_unset=True)
-        for field, value in update_data.items():
-         setattr(user, field, value)
-        self.db.commit()
-        self.db.refresh(user)
-
-        return user
-    def get_id_by_email(self,email):
-        user_id = self.db.query(User.id).filter(User.email == email).scalar()
-        return user_id
-
-    def get_user_by_id(self,id : uuid.UUID):
-        user = self.db.query(User).filter(User.id == id).first()
-        return user
-
-
-    def suspend_user(self,user_id: uuid.UUID):
-        user =self.db.query(User).filter(User.id == user_id).first()
-        if not user:
-            raise UserNotFound(str(user_id))
-        user.status = UserStatus.SUSPENDED
+    async def create(self, user: User) -> User:
         try:
-            self.db.commit()
-            self.db.refresh(user)
-        except Exception as e :
+            self.db.add(user)
+            await self.db.flush()
+            await self.db.refresh(user)
+            return user
+        except AppException:
             raise
-        return user
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in UserRepo.create: %s", exc)
+            raise DatabaseInternalError() from exc
 
+    async def update(self, user: User, update_data: UserUpdate | UserStatusUpdate) -> User:
+        try:
+            for field, value in update_data.model_dump(exclude_unset=True).items():
+                setattr(user, field, value)
+            self.db.add(user)
+            await self.db.commit()
+            await self.db.refresh(user)
+            return user
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in UserRepo.update: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def update_status(self, user: User, status: UserStatus) -> User:
+        try:
+            user.status = status
+            self.db.add(user)
+            await self.db.commit()
+            await self.db.refresh(user)
+            return user
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in UserRepo.update_status: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def get_by_email(self, user_email: str) -> User | None:
+        try:
+            stmt = (
+                select(User)
+                .options(*self._auth_options())
+                .where(User.email == user_email)
+            )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in UserRepo.get_by_email: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def get_by_id(self, user_id: UUID) -> User | None:
+        try:
+            stmt = (
+                select(User)
+                .options(*self._auth_options())
+                .where(User.id == user_id)
+            )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in UserRepo.get_by_id: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def get_active_user_with_employee(self, user_id: UUID) -> User | None:
+        try:
+            stmt = (
+                select(User)
+                .options(*self._auth_options())
+                .where(User.id == user_id, User.status == UserStatus.ACTIVE)
+            )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in UserRepo.get_active_user_with_employee: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def get_id_by_email(self, email: str) -> UUID | None:
+        try:
+            stmt = select(User.id).where(User.email == email)
+            result = await self.db.execute(stmt)
+            return result.scalar_one_or_none()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in UserRepo.get_id_by_email: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def get_users_by_account_scope(
+        self,
+        account_scope: AccountType | str,
+    ) -> List[User]:
+        try:
+            stmt = (
+                select(User)
+                .options(selectinload(User.organisation))
+                .where(User.account_type == account_scope)
+            )
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in UserRepo.get_users_by_account_scope: %s", exc)
+            raise DatabaseInternalError() from exc

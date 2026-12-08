@@ -1,83 +1,128 @@
-import uuid
+from uuid import UUID
 
-from sqlalchemy.orm import Session
-from sqlalchemy import func, select
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.logging_config import logger
+from app.exceptions.exception import AppException
+from app.exceptions.sql_exception import DatabaseInternalError
 from app.models.organisations import Organisation
-from app.schemas.organisation_schema import CreateOrganisation,OrganisationDetailsUpdate,OrganisationDetailsResponse
+from app.schemas.organisation_schema import OrganisationDetailsUpdate, OrganisationUpdateStatus
 
 
 class OrganisationRepo:
-
-    def __init__(self, db: Session):
+    def __init__(self, db: AsyncSession):
         self.db = db
 
-    def check_organisation(self, organisation_id: uuid.UUID) :
-        return self.db.query(Organisation.id).filter(Organisation.id == organisation_id).scalar()
+    async def create(self, organisation: Organisation) -> Organisation:
+        try:
+            self.db.add(organisation)
+            await self.db.commit()
+            await self.db.refresh(organisation)
+            return organisation
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in OrganisationRepo.create: %s", exc)
+            raise DatabaseInternalError() from exc
 
-
-    def get_organisation_id(self, organisation_code) -> uuid.UUID:
-        return (
-            self.db.query(Organisation.id).filter(Organisation.organisation_code == organisation_code).scalar()
-        )
-    
-    def get_organisation_by_code(self, code: str) :
-        return (
-            self.db.query(Organisation)
-            .filter(Organisation.organisation_code == code)
-            .first()
-        )
-
-    def get_organisation_by_id(self, organisation_id):
-        return (
-            self.db.query(Organisation)
-            .filter(Organisation.id == organisation_id)
-            .first()
-        )
-    def get_organisation_by_email(self,organisation_email) -> Organisation:
-        return (
-            self.db.query(Organisation)
-            .filter(Organisation.organisation_email == organisation_email)
-            .first()
-        )
-
-    def get_organisation_id_by_organisation_code(self, organisation_code: str):
-        return (
-            self.db.query(Organisation.id)
-            .filter(Organisation.organisation_code == organisation_code).scalar())
-
-    def create_organisation(
+    async def update(
         self,
-        data: CreateOrganisation,
-        code :str
-    ) -> OrganisationDetailsResponse:
+        organisation: Organisation,
+        update_data: OrganisationDetailsUpdate | OrganisationUpdateStatus,
+    ) -> Organisation:
+        try:
+            for field, value in update_data.model_dump(exclude_unset=True).items():
+                setattr(organisation, field, value)
+            self.db.add(organisation)
+            await self.db.commit()
+            await self.db.refresh(organisation)
+            return organisation
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in OrganisationRepo.update: %s", exc)
+            raise DatabaseInternalError() from exc
 
-        organisation = Organisation(
-            name=data.organisation_name,
-            organisation_code=code,
-            organisation_email = data.organisation_email,
-            status=data.organisation_status,
-            phone_number = data.organisation_phone,
-            address =data.organisation_address
+    async def delete(self, organisation: Organisation) -> None:
+        try:
+            await self.db.delete(organisation)
+            await self.db.commit()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in OrganisationRepo.delete: %s", exc)
+            raise DatabaseInternalError() from exc
 
-        )
+    async def check_organisation(self, organisation_id: UUID) -> UUID | None:
+        try:
+            stmt = select(Organisation.id).where(Organisation.id == organisation_id)
+            result = await self.db.execute(stmt)
+            return result.scalar_one_or_none()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationRepo.check_organisation: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
 
-        self.db.add(organisation)
-        self.db.commit()
-        self.db.refresh(organisation)
+    async def get_organisation_id(self, organisation_code: str) -> UUID | None:
+        try:
+            stmt = select(Organisation.id).where(
+                Organisation.organisation_code == organisation_code
+            )
+            result = await self.db.execute(stmt)
+            return result.scalar_one_or_none()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationRepo.get_organisation_id: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
 
-        return organisation
+    async def get_by_code(self, code: str) -> Organisation | None:
+        try:
+            stmt = select(Organisation).where(Organisation.organisation_code == code)
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in OrganisationRepo.get_by_code: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    def update_organisation(self,organisation_code:str ,data: OrganisationDetailsUpdate):
-    
-        organisation = self.db.query(Organisation).filter(Organisation.organisation_code == organisation_code)
-        for feild in data.model_dump().items():
-            setattr(organisation,feild,data)
-        self.db.commit()
-        self.db.refresh(organisation)
+    async def get_by_id(self, organisation_id: UUID) -> Organisation | None:
+        try:
+            stmt = select(Organisation).where(Organisation.id == organisation_id)
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in OrganisationRepo.get_by_id: %s", exc)
+            raise DatabaseInternalError() from exc
 
-        return organisation
-
-    def delete_organisation(self, organisation: Organisation):
-
-        self.db.delete(organisation)
-        self.db.commit()
+    async def get_by_email(self, organisation_email: str) -> Organisation | None:
+        try:
+            stmt = select(Organisation).where(
+                Organisation.organisation_email == organisation_email
+            )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in OrganisationRepo.get_by_email: %s", exc)
+            raise DatabaseInternalError() from exc

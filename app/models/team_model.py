@@ -23,6 +23,12 @@ class Team(Base, TimestampMixin):
         nullable=False,
     )
 
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("branches.id"),
+        nullable=True,
+    )
+
     name: Mapped[str] = mapped_column(
         String(100),
         nullable=False,
@@ -53,6 +59,11 @@ class Team(Base, TimestampMixin):
     department = relationship(
         "DepartmentModel",
         back_populates="team",
+    )
+
+    branch = relationship(
+        "Branch",
+        back_populates="teams",
     )
 
     # head = relationship(

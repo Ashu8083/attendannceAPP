@@ -3,7 +3,7 @@ from datetime import datetime,date
 
 from pydantic import BaseModel
 
-from enums.employee_status import EmployeeStatus
+from app.enums.employee_status import EmployeeStatus
 
 
 class EmployeeCreate(BaseModel):

@@ -1,120 +1,226 @@
-from typing import Any, List
+from typing import List
 from uuid import UUID
 
-from alembic.ddl import oracle
-from sqlalchemy import ColumnElement
-from sqlalchemy.orm import Session, InstrumentedAttribute
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-
-from app.schemas.role_schema import *
+from app.core.logging_config import logger
+from app.enums.permission_scop import PermissionScopEnumUpdate
+from app.exceptions.exception import AppException
+from app.exceptions.sql_exception import DatabaseInternalError
 from app.models.organisation_role import OrganisationRoles
 from app.models.organisation_role_permission import OrganisationLevelRolePermissions
 from app.models.permission_model import Permission
 
-from app.core.logging_config import logger
-from app.models import OrganisationRoles
-
 
 class OrganisationLevelRolePermissionsRepo:
-    def __init__(self, db: Session):
+    def __init__(self, db: AsyncSession):
         self.db = db
 
-    def create_role(self, data: CreateRoleSchema, organisation_id: uuid.UUID) -> OrganisationRoles | None:
-        role = OrganisationRoles(organization_id=organisation_id,
-                    name=data.name,
-                    description=data.description
-                    )
-        logger.info("user create role for organisation %s and role details %s", organisation_id, role)
+    async def create_role(self, role: OrganisationRoles) -> OrganisationRoles:
         try:
             self.db.add(role)
-            self.db.commit()
-            self.db.refresh(role)
-        except Exception as e:
-            self.db.rollback()
-            logger.exception("role creation rollback due to %s", e)
-            raise e
-        return role
+            await self.db.commit()
+            await self.db.refresh(role)
+            return role
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationLevelRolePermissionsRepo.create_role: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
 
+    async def create_role_permission(
+        self,
+        role_permission: OrganisationLevelRolePermissions,
+    ) -> OrganisationLevelRolePermissions:
+        try:
+            self.db.add(role_permission)
+            await self.db.commit()
+            await self.db.refresh(role_permission)
+            return role_permission
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationLevelRolePermissionsRepo.create_role_permission: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
 
-
-    def create_role_permission(self, organisation_role_id: uuid.UUID, permission_id: int):  # ORG_Admin can create role permission
-
-        permission = (
-            self.db.query(OrganisationLevelRolePermissions).filter(
+    async def get_role_permission_mapping(
+        self,
+        organisation_role_id: UUID,
+        permission_id: UUID,
+    ) -> OrganisationLevelRolePermissions | None:
+        try:
+            stmt = select(OrganisationLevelRolePermissions).where(
                 OrganisationLevelRolePermissions.organisation_role_id == organisation_role_id,
                 OrganisationLevelRolePermissions.permission_id == permission_id,
-            ).first())
+            )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationLevelRolePermissionsRepo.get_role_permission_mapping: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
 
-        if permission:
-            raise ValueError("role permission already exist ")
-        permission = OrganisationLevelRolePermissions(organisation_role_id=organisation_role_id,
-                                    permission_id=permission_id)
-
-        logger.info("user create role_permission %s", permission, )
-
+    async def get_role_permission(self, organisation_role_id: UUID) -> List[str]:
         try:
-            self.db.add(permission)
-            self.db.commit()
-        except Exception as e:
-            self.db.rollback()
-        self.db.refresh(permission)
-        return permission
-
-    def get_role_permission(self, organisation_role_id: uuid.UUID) -> List[OrganisationLevelRolePermissions]:
-        role_permissions = (
-            self.db.query(OrganisationLevelRolePermissions)
-            .filter(OrganisationLevelRolePermissions.organisation_role_id == organisation_role_id)
-            .all()
-        )
-        permission_names = [
-            rp.permission.permission_name
-            for rp in role_permissions
-        ]
-
-        return permission_names
-
-    def get_role(self, role_name: str, organisation_id: uuid.UUID) -> InstrumentedAttribute[UUID] | None:
-
-        return self.db.query(OrganisationRoles.id).filter(OrganisationRoles.name == role_name,
-                                             OrganisationRoles.organization_id == organisation_id).first()
-
-    def get_role_details(self, role_name: str, organisation_id: uuid.UUID) -> type[OrganisationRoles] | None:
-
-        return self.db.query(OrganisationRoles).filter(OrganisationRoles.name == role_name,
-                                          OrganisationRoles.organization_id == organisation_id).first()
-
-    def get_all_role(self, organisation_id: uuid.UUID) -> list[Any] | list[type[OrganisationRoles]]:
-        role = self.db.query(OrganisationRoles).filter(OrganisationRoles.organization_id == organisation_id).all()
-        if not role:
-            return []
-        return role
-
-
-    def get_all_permission_organisation(self) -> list[Any] | list[type[Permission]]:
-        return self.db.query(Permission).filter(Permission.assignable == True,
-                                                Permission.scope == PermissionScopEnumUpdate.ORGANIZATION).all()
-
-    def get_all_system_permission(self) -> list[Any] | list[type[Permission]]:
-        return self.db.query(Permission).filter(Permission.assignable == False,
-                                                Permission.scope == PermissionScopEnumUpdate.SYSTEM).all()
-
-
-    def role_search_filter(self,
-                            role_id : uuid.UUID,
-                            permission_id : uuid.UUID,
-                            organisation_id : uuid.UUID, ):
-        query = (
-            self.db.query(OrganisationLevelRolePermissions)
-            .join(
-                OrganisationRoles,
-                OrganisationLevelRolePermissions.organisation_role_id == OrganisationRoles.id
-            ).filter(OrganisationRoles.organisation_id == organisation_id))
-        if role_id is not None:
-            query = query.filter(
-                OrganisationLevelRolePermissions.role_id == role_id
+            stmt = (
+                select(OrganisationLevelRolePermissions)
+                .options(selectinload(OrganisationLevelRolePermissions.permission))
+                .where(
+                    OrganisationLevelRolePermissions.organisation_role_id == organisation_role_id
+                )
             )
-        if permission_id is not None:
-            query = query.filter(
-                OrganisationLevelRolePermissions.permission_id == permission_id
+            result = await self.db.execute(stmt)
+            role_permissions = result.scalars().all()
+            return [rp.permission.name for rp in role_permissions if rp.permission]
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationLevelRolePermissionsRepo.get_role_permission: %s",
+                exc,
             )
-        return query.all()
+            raise DatabaseInternalError() from exc
+
+    async def get_role(self, role_name: str, organisation_id: UUID) -> UUID | None:
+        try:
+            stmt = select(OrganisationRoles.id).where(
+                OrganisationRoles.role_name == role_name,
+                OrganisationRoles.organisation_id == organisation_id,
+            )
+            result = await self.db.execute(stmt)
+            return result.scalar_one_or_none()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationLevelRolePermissionsRepo.get_role: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def get_role_details(
+        self,
+        role_name: str,
+        organisation_id: UUID,
+    ) -> OrganisationRoles | None:
+        try:
+            stmt = select(OrganisationRoles).where(
+                OrganisationRoles.role_name == role_name,
+                OrganisationRoles.organisation_id == organisation_id,
+            )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationLevelRolePermissionsRepo.get_role_details: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def get_all_role(self, organisation_id: UUID) -> List[OrganisationRoles]:
+        try:
+            stmt = select(OrganisationRoles).where(
+                OrganisationRoles.organisation_id == organisation_id
+            )
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationLevelRolePermissionsRepo.get_all_role: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def get_all_permission_organisation(self) -> List[Permission]:
+        try:
+            stmt = select(Permission).where(
+                Permission.assignable.is_(True),
+                Permission.scope == PermissionScopEnumUpdate.ORGANIZATION,
+            )
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationLevelRolePermissionsRepo.get_all_permission_organisation: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def get_all_system_permission(self) -> List[Permission]:
+        try:
+            stmt = select(Permission).where(
+                Permission.assignable.is_(False),
+                Permission.scope == PermissionScopEnumUpdate.SYSTEM,
+            )
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationLevelRolePermissionsRepo.get_all_system_permission: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def role_search_filter(
+        self,
+        role_id: UUID | None,
+        permission_id: UUID | None,
+        organisation_id: UUID,
+    ) -> List[OrganisationLevelRolePermissions]:
+        try:
+            stmt = (
+                select(OrganisationLevelRolePermissions)
+                .join(
+                    OrganisationRoles,
+                    OrganisationLevelRolePermissions.organisation_role_id == OrganisationRoles.id,
+                )
+                .where(OrganisationRoles.organisation_id == organisation_id)
+            )
+            if role_id is not None:
+                stmt = stmt.where(
+                    OrganisationLevelRolePermissions.organisation_role_id == role_id
+                )
+            if permission_id is not None:
+                stmt = stmt.where(
+                    OrganisationLevelRolePermissions.permission_id == permission_id
+                )
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationLevelRolePermissionsRepo.role_search_filter: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc

@@ -145,7 +145,7 @@ class Employee(Base,TimestampMixin):
         back_populates="employee",
 
     )
-    basic_salary_structure = relationship(
+    employee_salary_structure = relationship(
         "EmployeeSalaryStructure",
         back_populates="employee",
     )

@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 
 from app.enums.attandance_status import AttendanceStatus
+from app.enums.employee_status import EmployeeStatus
 from app.enums.salary_component_enum import SalaryComponentEnum
 from app.db.database import SessionLocal
 from app.models import Organisation, Employee, Branch, Organisation, Attendance, LeaveRequest, EmployeeSalaryStructure,SalaryComponent
@@ -43,9 +44,8 @@ def process_organisation_payroll(
             db.query(Employee.id)
             .filter(
                 Employee.organisation_id == organisation_id,
-                Employee.branch_id == branch_id,
-                Employee.is_active == True,
-                Employee.is_deleted == False
+                Employee.organisation_branch_id == branch_id,
+                Employee.employee_status == EmployeeStatus.ACTIVE,
             )
             .all()
         )
@@ -144,9 +144,8 @@ def get_active_employees(
 
     employees = db.query(Employee.id).filter(
         Employee.organisation_id == organisation_id,
-        Employee.branch_id == branch_id,
-        Employee.is_active == True,
-        Employee.is_deleted == False,
+        Employee.organisation_branch_id == branch_id,
+        Employee.employee_status == EmployeeStatus.ACTIVE,
     ).all()
 
     if not employees:
@@ -178,8 +177,8 @@ def get_employee_attendance(
         Attendance.organisation_id == organisation_id,
         Attendance.branches == branch_id,
         Attendance.status == AttendanceStatus.PRESENT,
-        Attendance.date >= start_date,
-        Attendance.date <= end_date,
+        Attendance.attendance_date >= start_date,
+        Attendance.attendance_date <= end_date,
     ).count()
 
     logger.info(f"for {employee_id}, in organisation branch_id {branch_id} employee attendance :- {employee_present_days}")
@@ -192,9 +191,8 @@ def get_employee_attendance(
         Attendance.organisation_id == organisation_id,
         Attendance.branches == branch_id,
         Attendance.status == AttendanceStatus.ABSENT,
-        Attendance.is_deleted == False,
-        Attendance.date >= start_date,
-        Attendance.date <= end_date,
+        Attendance.attendance_date >= start_date,
+        Attendance.attendance_date <= end_date,
     ).count()
     if not employee_absences:
         logger.info("No employee absence found")

@@ -1,6 +1,7 @@
 from celery import group
 from app.celery_app import celery_app
 from app.db.database import SessionLocal
+from app.enums.organissation_status_enums import OrganizationStatus
 from app.models import Branch
 from app.models.organisation_payroll_rule import OrganisationPayrollRule
 from app.tasks.payroll_worker import process_organisation_payroll
@@ -19,7 +20,7 @@ def get_active_organisation():
                 Branch.organisation_id == OrganisationPayrollRule.organisation_id
             )
             .filter(
-                Branch.is_active == True
+                Branch.status == OrganizationStatus.ACTIVE
             )
             .distinct()
             .all()

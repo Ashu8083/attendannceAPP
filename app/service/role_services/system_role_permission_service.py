@@ -1,82 +1,63 @@
-from typing import List, Any
-from uuid import UUID
+from typing import Any, List
 
+from app.enums.scops import AccountType
 from app.exceptions.custom_exception import (
+    PermissionNotFound,
     RoleAlreadyExist,
     RoleNotFound,
-    PermissionNotFound, UserNotFound,
+    UserNotFound,
 )
-from app.models.system_roles import SystemRoles
 from app.models.system_role_permission import SystemRolePermissions
+from app.models.system_roles import SystemRoles
 from app.repo.RolePermissionRepo.system_role_permission_repo import SystemRoleRepo
-from app.schemas.role_schema import (
-    CreateRoleSchema,
-    ListOFPermissions,
-)
 from app.repo.user_repo import UserRepo
-from app.enums.scops import AccountType
-
+from app.schemas.role_schema import CreateRoleSchema, ListOFPermissions
 
 
 class SystemRoleService:
-    def __init__(self, repo: SystemRoleRepo,user_repo: UserRepo):
+    def __init__(self, repo: SystemRoleRepo, user_repo: UserRepo):
         self.repo = repo
         self.user_repo = user_repo
 
-    # -------------------------
-    # Role
-    # -------------------------
+    async def create_role(self, data: CreateRoleSchema) -> SystemRoles:
+        existing_role = await self.repo.get_role(data.name)
+        if existing_role:
+            raise RoleAlreadyExist()
 
-    def create_role(self, data: CreateRoleSchema) -> SystemRoles:
-        role = self.repo.get_role(data.name)
+        role_model = SystemRoles(
+            role_name=data.name,
+            description=data.description,
+        )
+        return await self.repo.create_role(role_model)
 
-        if role:
-            raise RoleAlreadyExist(role_name=data.name)
-
-        return self.repo.create_role(data)
-
-    def get_role_details(self, role_name: str) -> SystemRoles:
-        role = self.repo.get_role(role_name)
-
+    async def get_role_details(self, role_name: str) -> SystemRoles:
+        role = await self.repo.get_role(role_name)
         if not role:
             raise RoleNotFound(role_name=role_name)
-
         return role
 
-    def get_all_roles(self) -> List[SystemRoles]:
-        return self.repo.get_all_roles()
+    async def get_all_roles(self) -> List[SystemRoles]:
+        return await self.repo.get_all_roles()
 
-    def delete_role(self, role_name: str) -> bool:
-        role = self.repo.get_role(role_name)
-
+    async def delete_role(self, role_name: str) -> bool:
+        role = await self.repo.get_role(role_name)
         if not role:
             raise RoleNotFound(role_name=role_name)
-
-        self.repo.delete_role(role)
-
+        await self.repo.delete_role(role)
         return True
 
-    # -------------------------
-    # Role Permission
-    # -------------------------
-
-    def create_role_permissions(
-            self,
-            role_name: str,
-            permissions: ListOFPermissions,
+    async def create_role_permissions(
+        self,
+        role_name: str,
+        permissions: ListOFPermissions,
     ) -> SystemRoles:
-
-        role = self.repo.get_role(role_name)
-
+        role = await self.repo.get_role(role_name)
         if not role:
             raise RoleNotFound(role_name=role_name)
 
         role_permissions = []
-
         for permission_data in permissions.permissions:
-
-            permission = self.repo.get_permission(permission_data.name)
-
+            permission = await self.repo.get_permission(permission_data.name)
             if not permission:
                 raise PermissionNotFound(permission_data.name)
 
@@ -87,38 +68,24 @@ class SystemRoleService:
                 )
             )
 
-        self.repo.create_role_permissions_system(role_permissions)
-
+        await self.repo.create_role_permissions_system(role_permissions)
         return role
 
-    def get_role_permissions(
-        self,
-        role_name: str,
-    ) -> List[str]:
-
-        role = self.repo.get_role(role_name)
-
+    async def get_role_permissions(self, role_name: str) -> List[str]:
+        role = await self.repo.get_role(role_name)
         if not role:
             raise RoleNotFound(role_name=role_name)
+        return await self.repo.get_role_permissions(role.id)
 
-        return self.repo.get_role_permissions(role.id)
+    async def get_all_system_permissions(self) -> List[Any]:
+        return await self.repo.get_all_system_permissions()
 
-    # -------------------------
-    # Permission
-    # -------------------------
-
-    def get_all_system_permissions(self) -> List[Any]:
-        return self.repo.get_all_system_permissions()
-
-    def assign_sytem_role_permission (self,user_email, user_role,permission_list):
-
-        role = self.repo.get_role(user_role)
+    async def assign_sytem_role_permission(self, user_email: str, user_role: str, permission_list):
+        role = await self.repo.get_role(user_role)
         if not role:
             raise RoleNotFound(role_name=user_role)
-        user = self.user_repo.get_user(user_email)
+        user = await self.user_repo.get_by_email(user_email)
         if not user:
-            raise UserNotFound(user_email=user_email)
+            raise UserNotFound(user_email)
         if user.account_type == AccountType.ORGANISATION:
-            raise ValueError("User have no Access to  System")
-
-
+            raise ValueError("User has no access to System")

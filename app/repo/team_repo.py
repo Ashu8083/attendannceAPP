@@ -1,61 +1,97 @@
-from sqlalchemy.orm import Session
+from typing import List
+from uuid import UUID
 
-from app.models import Team
-from app.models import DepartmentModel, Organisation
-from app.schemas.team_schema import UpdateTeam
-from app.schemas.team_schema import TeamSearchFilter
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.logging_config import logger
+from app.exceptions.exception import AppException
+from app.exceptions.sql_exception import DatabaseInternalError
+from app.models import DepartmentModel, Team
+from app.schemas.team_schema import TeamSearchFilter, UpdateTeam
 
 
 class TeamRepo:
-    def __init__(self, db: Session):
+    def __init__(self, db: AsyncSession):
         self.db = db
 
-    def create(self, team: Team):
-        self.db.add(team)
-        self.db.commit()
-        self.db.refresh(team)
-        return team
+    async def create(self, team: Team) -> Team:
+        try:
+            self.db.add(team)
+            await self.db.commit()
+            await self.db.refresh(team)
+            return team
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in TeamRepo.create: %s", exc)
+            raise DatabaseInternalError() from exc
 
-    def update(self, team ,team_update: UpdateTeam):
+    async def update(self, team: Team, team_update: UpdateTeam) -> Team:
+        try:
+            updated_data = team_update.model_dump(exclude_unset=True)
+            for key, value in updated_data.items():
+                setattr(team, key, value)
+            self.db.add(team)
+            await self.db.commit()
+            await self.db.refresh(team)
+            return team
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in TeamRepo.update: %s", exc)
+            raise DatabaseInternalError() from exc
 
-        updated_data = team_update.model_dump(exclude_unset=True)
-        for key, value in updated_data.items():
-            setattr(team, key, value)
-        self.db.commit()
-        self.db.refresh(team)
-    def get_team_by_id(self, team_id: int) :
-        return self.db.query(Team).filter(Team.id == team_id).first()
+    async def get_team_by_id(self, team_id: UUID) -> Team | None:
+        try:
+            stmt = select(Team).where(Team.id == team_id)
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Internal repository error in TeamRepo.get_team_by_id: %s", exc)
+            raise DatabaseInternalError() from exc
 
-
-    def search_team_by_filter(self,team:TeamSearchFilter,organisation_id,branch_id ):
-
-        query = self.db.query(Team)
-        query = query.join(DepartmentModel,
-                           Team.department_id == DepartmentModel.department_id)
-
-        query = query.filter(DepartmentModel.organisation_id == organisation_id,
-                             DepartmentModel.branch_id == branch_id)
-
-        if team.department_id :
-            query = query.filter(Team.department_id == team.department_id)
-
-        if team.name :
-            query = query.filter(
-                Team.name.ilike(f"%{team.name}%"))
-
-        if team.is_activated is not None:
-            query = query.filter(
-                Team.is_activated == team.is_activated
+    async def search_team_by_filter(
+        self,
+        team: TeamSearchFilter,
+        organisation_id: UUID,
+        branch_id: UUID | None = None,
+    ) -> List[Team]:
+        try:
+            stmt = (
+                select(Team)
+                .join(DepartmentModel, Team.department_id == DepartmentModel.id)
+                .where(DepartmentModel.organisation_id == organisation_id)
             )
 
-        return query.all()
+            if branch_id is not None:
+                stmt = stmt.where(DepartmentModel.branch_id == branch_id)
 
+            if team.department_id:
+                stmt = stmt.where(Team.department_id == team.department_id)
 
+            if team.branch_id:
+                stmt = stmt.where(Team.branch_id == team.branch_id)
 
+            if team.name:
+                stmt = stmt.where(Team.name.ilike(f"%{team.name}%"))
 
+            if team.is_activated is not None:
+                stmt = stmt.where(Team.is_activated == team.is_activated)
 
-
-
-
-
-
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in TeamRepo.search_team_by_filter: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc

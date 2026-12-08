@@ -29,6 +29,11 @@ class LeaveRequest(Base,TimestampMixin):
         ForeignKey("organisation.id"),
         nullable= True,
     )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("branches.id"),
+        nullable=True,
+    )
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date] = mapped_column(Date)
     status: Mapped[LeaveStatus] = mapped_column(
@@ -56,7 +61,11 @@ class LeaveRequest(Base,TimestampMixin):
         "Organisation",
         back_populates="leave_requests"
     )
+    branch = relationship(
+        "Branch",
+        back_populates="leave_requests",
+    )
 
     @property
     def employee_code(self):
-        return self.employee.code
+        return self.employee.employee_code if self.employee else None

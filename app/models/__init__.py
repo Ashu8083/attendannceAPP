@@ -37,3 +37,4 @@ from  app.models.payroll_model import PayRoll
 from app.models.payslip_model import PaySlip
 from app.models.salary_component import SalaryComponent
 from app.models.organisation_payroll_rule import OrganisationPayrollRule
+from app.models.organisation_payroll_logs import OrganisationPayrollLogs

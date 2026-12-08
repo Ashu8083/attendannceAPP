@@ -16,9 +16,9 @@ def employee():
     employee.work_mode = WorkMode.WFO
 
     organisation = MagicMock()
-    organisation.office_latitude = 20.123
-    organisation.office_longitude = 85.456
-    organisation.allowed_rediuse = 100
+    organisation.latitude = 20.123
+    organisation.longitude = 85.456
+    organisation.allowed_radius = 100
 
     employee.organisation = organisation
     return employee

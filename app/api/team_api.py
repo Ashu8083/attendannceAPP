@@ -1,71 +1,70 @@
 import uuid
 
-from fastapi import APIRouter, Depends, Request, HTTPException
+from fastapi import APIRouter, Depends, Request
 
-from app.dependancy.service_dependancy import get_team_service
 from app.core.response_helper import CommonJSONResponse
-from app.schemas.team_schema import CreateTeam, UpdateTeam, TeamSearchFilter
+from app.dependancy.service_dependancy import get_team_service
+from app.schemas.team_schema import CreateTeam, TeamSearchFilter, UpdateTeam
 from app.service.TeamService import TeamService
-
 
 team_router = APIRouter(
     prefix="/team",
     tags=["team"],
 )
 
+
 @team_router.get("/", tags=["team"])
 async def get_team(
-        request: Request,
-        team_id : uuid.UUID,
-        service: TeamService = Depends(get_team_service),
+    request: Request,
+    team_id: uuid.UUID,
+    service: TeamService = Depends(get_team_service),
 ):
-
-    team = service.get_team_by_id(team_id)
+    team = await service.get_team_by_id(team_id)
     return CommonJSONResponse(
         content=team,
-        message=f"Team {team_id} found"
+        message=f"Team {team_id} found",
     )
-@team_router.post("/", tags=["team"])
-async def create_team(request : Request,
-                      data : CreateTeam
-                      ,service: TeamService = Depends(get_team_service)):
 
-    team = service.create_team_service(request)
+
+@team_router.post("/", tags=["team"])
+async def create_team(
+    request: Request,
+    data: CreateTeam,
+    service: TeamService = Depends(get_team_service),
+):
+    team = await service.create_team_service(data)
     return CommonJSONResponse(
         content=team,
-        message=f"Team {team.id} created"
+        message=f"Team {team.id} created",
     )
 
 
 @team_router.put("/", tags=["team"])
-async def update_team(request: Request,
-                      team_id : uuid.UUID,
-                      update_data : UpdateTeam,
-                      service : TeamService = Depends(get_team_service)):
-    team = service.update_team_service(team_id, update_data)
+async def update_team(
+    request: Request,
+    team_id: uuid.UUID,
+    update_data: UpdateTeam,
+    service: TeamService = Depends(get_team_service),
+):
+    team = await service.update_team_service(team_id, update_data)
     return CommonJSONResponse(
         content=team,
-        message=f"Team {team_id} updated"
-    )
-
-@team_router.get("/", tags=["team"])
-async def get_team_filter_search(request: Request,
-                      search_filter:TeamSearchFilter = Depends(),
-                      service: TeamService = Depends(get_team_service)):
-
-    team = service.get_team_by_search_filter(search_filter,
-                                             request.state.oganisation_id,
-                                             request.state.branch_id)
-
-    return CommonJSONResponse(
-        content=team,
-        message=f"Team {team.id} deleted"
+        message=f"Team {team_id} updated",
     )
 
 
-
-
-
-
-
-
+@team_router.get("/search", tags=["team"])
+async def get_team_filter_search(
+    request: Request,
+    search_filter: TeamSearchFilter = Depends(),
+    service: TeamService = Depends(get_team_service),
+):
+    teams = await service.get_team_by_search_filter(
+        search_filter,
+        request.state.auth.organisation_id,
+        search_filter.branch_id,
+    )
+    return CommonJSONResponse(
+        content=teams,
+        message="Teams fetched successfully",
+    )

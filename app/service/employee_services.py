@@ -1,41 +1,55 @@
-import uuid
-from logging import raiseExceptions
-from urllib import request
+import asyncio
+from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
+from pydantic import EmailStr
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from redis.commands.search.reducers import random_sample
 from app.db.UnitOfWork import UnitOfWork
-from app.repo.user_repo import UserRepo
-from app.repo.employee_repo import EmployeeRepo
-from app.repo.organisation_repo import OrganisationRepo
-from app.schemas.employee_schema import *
-from app.exceptions.custom_exception import (
-    UserNotFound,
-    EmailAlreadyExists, EmployeeAlreadyExists, EmployeeNotFound,
-    OraganisationNotFound
-)
 from app.email_service.service import email_service
-from app.repo.RolePermissionRepo.organisation_role_permission import OrganisationLevelRolePermissionsRepo
-from app.models import OrganisationRoles
-from sqlalchemy.orm import Session
+from app.enums.employee_status import EmployeeStatus
+from app.enums.scops import AccountType
+from app.enums.user_status_enums import UserStatus
+from app.exceptions.custom_exception import (
+    EmailAlreadyExists,
+    EmployeeAlreadyExists,
+    EmployeeNotFound,
+    OraganisationNotFound,
+    RoleNotFound,
+    UserNotFound,
+)
+from app.models import Employee, EmployeeDetails, EmployeeRoles, User
+from app.repo.RolePermissionRepo.organisation_role_permission import (
+    OrganisationLevelRolePermissionsRepo,
+)
 from app.repo.department_repo import DepartmentRepo
 from app.repo.employee_repo import EmployeeRepo
-from app.models import User
-from app.models import EmployeeDetails
-from app.utils.file_storage_service import FileService
+from app.repo.organisation_repo import OrganisationRepo
+from app.repo.user_repo import UserRepo
+from app.schemas.employee_schema import (
+    CreateAdminEmployee,
+    CreateEmployee,
+    CreateEmployeeDetails,
+    EmployeeDetailsUpdate,
+    EmployeeStatusUpdate,
+)
 from app.utils.loacl_storage_implementation import LocalFileService
 
 UPLOAD_DIR = Path("uploads")
 
 
 class EmployeeService:
-    def __init__(self, employee_repo : EmployeeRepo,
-                 user_repo : UserRepo, organisation_repo :OrganisationRepo,
-                 organisation_role_repo : OrganisationLevelRolePermissionsRepo,
-                 fileService : LocalFileService,
-                 db:Session, department_repo : DepartmentRepo) :
+    def __init__(
+        self,
+        employee_repo: EmployeeRepo,
+        user_repo: UserRepo,
+        organisation_repo: OrganisationRepo,
+        organisation_role_repo: OrganisationLevelRolePermissionsRepo,
+        fileService: LocalFileService,
+        db: AsyncSession,
+        department_repo: DepartmentRepo,
+    ):
         self.employeeRepo = employee_repo
         self.userRepo = user_repo
         self.fileService = fileService
@@ -44,278 +58,375 @@ class EmployeeService:
         self.department_repo = department_repo
         self.db = db
 
-    def generate_employee_code_by_organisation_id(self,oranisation_id :uuid) -> str:
-        organisation_id = self.organisation_repo.check_organisation(oranisation_id)
-        if not organisation_id :
-            raise OraganisationNotFound
-        return self.employeeRepo.generate_employee_code(organisation_id)
+    async def generate_employee_code_by_organisation_id(self, oranisation_id: UUID) -> str:
+        organisation_id = await self.organisation_repo.check_organisation(oranisation_id)
+        if not organisation_id:
+            raise OraganisationNotFound(None)
+        return await self.employeeRepo.generate_employee_code(organisation_id)
 
-    def generate_employee_code(self,organisation_code : str) -> str:
-        organisation_id = self.organisation_repo.get_organisation_id_by_organisation_code(organisation_code)
-        if not organisation_id :
-            raise OraganisationNotFound
-        return self.employeeRepo.generate_employee_code(organisation_id)
+    async def generate_employee_code(self, organisation_code: str) -> str:
+        organisation_id = await self.organisation_repo.get_organisation_id(organisation_code)
+        if not organisation_id:
+            raise OraganisationNotFound(organisation_code)
+        return await self.employeeRepo.generate_employee_code(organisation_id)
 
-    def get_employee_profile_picture(self,employee_id : uuid.UUID) :
-        image_url = self.employeeRepo.get_employee_profile_image(employee_id)
-        return image_url
-    def add_existing_user_to_organisation(self,organisation_code :str,user_email:EmailStr, employee_detail_schema : CreateEmployeeDetails ,):
+    async def get_employee_profile_picture(self, employee_id: UUID):
+        return await self.employeeRepo.get_employee_profile_image(employee_id)
 
-        organisation_id = self.organisation_repo.get_organisation_id_by_organisation_code(organisation_code)
-        if not organisation_id :
-            raise OraganisationNotFound
-
-
-        user = self.userRepo.get_user_by_email(user_email= user_email)
-        if not user:
-            raise UserNotFound(user_email)
-        if user.employee :
-            raise EmployeeAlreadyExists
-
-        employee_code = self.employeeRepo.generate_employee_code(organisation_id= organisation_id)
-        create_employee = CreateExistingEmployee(
-            full_name = user.full_name,
-            email = user.email,
-            employee_code = employee_code,
-            employee_status= EmployeeStatus.ACTIVE
-        )
-
-        with UnitOfWork(self.db):
-            employee = self.employeeRepo.add_user_to_organisation(create_employee=create_employee,organisation_id=organisation_id,user_id=user.id)
-
-            employee_details = self.employeeRepo.add_employee_details(employee_details_schema =employee_detail_schema,employee_id = employee.id ,user_full_name= user.full_name)
-
-        return {"employee":employee,
-                "employee_details":employee_details}
-
-
-    # ====================================================================================================================
-    #          Employee & Admin Create Service
-    # ====================================================================================================================
-
-    async def create_employee_service(self,organisation_id : uuid.UUID,employee_schema : CreateEmployee):
-
-        user = self.userRepo.get_user_by_email(user_email= employee_schema.email)
-        if  user:
-            raise EmailAlreadyExists
-
-        # employee = self.employeeRepo.get_employee_by_user_id(user.id)
-        # if employee:
-        #     raise EmployeeAlreadyExists
-        department_id = self.department_repo.department_id(organisation_id=organisation_id,department_name=employee_schema.department)
-        employee_schema.department = department_id
-
-        with UnitOfWork(self.db):
-
-            user = self.userRepo.create_user_as_employee(full_name = employee_schema.full_name, email = employee_schema.email, organisation_id = organisation_id)
-            employee = self.employeeRepo.createEmployee(user_id= user.id, employeedata= employee_schema, organisation_id= organisation_id)
-            if not employee :
-                raise ValueError("Employee Creation Error")
-            await email_service.send_welcome_email(email=user.email)
-
-            return employee
-
-    async def create_admin_service(self,organisation_code : str,admin_schema : CreateAdminEmployee):
-        organisation_id = self.organisation_repo.get_organisation_id_by_organisation_code(organisation_code)
-        if not organisation_id :
-            raise OraganisationNotFound
-        user = self.userRepo.get_user_by_email(user_email= admin_schema.email)
-        if user:
-            raise EmailAlreadyExists
-        with UnitOfWork(self.db):
-            user = self.userRepo.create_user_as_employee(full_name=admin_schema.full_name,
-                                                         email=admin_schema.email, organisation_id=organisation_id)
-
-            organisation_admin_role = self.organisation_role_repo.create_role()
-            admin = self.employeeRepo.create_employee_admin(user_id=user.id, admin_schema=admin_schema,
-                                                        organisation_id=organisation_id)
-            if not admin:
-                raise ValueError("Employee Creation Error")
-            await email_service.send_welcome_email(email=user.email)
-
-            return admin
-
-
-
-    def create_employee_service_by_organisation_code(self,organisation_code : str,employee_schema : CreateEmployee):
-        organisation_id = self.organisation_repo.get_organisation_by_code(organisation_code)
-        user = self.userRepo.get_user_by_email(user_email= employee_schema.email)
-        if  user:
-            raise EmailAlreadyExists
-
-        user = self.userRepo.create_user_as_employee(full_name = employee_schema.full_name, email = employee_schema.email, organisation_id = organisation_id)
-
-        employee = self.employeeRepo.createEmployee(user_id= user.id, employeedata= employee_schema, organisation_id= organisation_id)
-        if not employee :
-            raise ValueError("Employee Creation Error")
-        return employee
-
-    # ====================================================================================================================
-    #           Employee Update Service
-    # ====================================================================================================================
-
-    def update_employee_service(self,organisation_id : uuid.UUID , employee_details_schema : EmployeeDetailsUpdate,employee_code : str):
-
-        existing_employee = self.employeeRepo.get_employee_by_employee_code(organisation_id= organisation_id, employee_code= employee_code)
-        if not existing_employee :
-            raise ValueError("Emoloyee not exist")
-        try:
-            updated_employee = self.employeeRepo.update_employee_details(employee_details_schema,organisation_id)
-        except : 
-            raise ValueError("something went wrong")
-        
-        return updated_employee
-        
-    def update_employee_status_service(self,organisation_id : uuid.UUID ,employee_code :str ,employee_status_update : EmployeeStatusUpdate):
-
-        existing_employee = self.employeeRepo.get_employee_by_employee_code(organisation_id= organisation_id, employee_code= employee_code)
-        if not existing_employee :
-            raise ValueError("Employee not exist")
-        try :
-            update_employee_status = self.employeeRepo.employee_update_status(employee_status_update,organisation_id)
-        except:
-            raise ValueError("Something went wrong")
-        return update_employee_status
-
-    # ====================================================================================================================
-    #           All The Employee Get Method
-    # ====================================================================================================================
-
-    def get_employee_service(self,organisation_id : uuid.UUID, employee_code : uuid.UUID):
-        existing_employee = self.employeeRepo.get_employee_by_employee_code(organisation_id,employee_code)
-        if not existing_employee: 
-            raise ValueError ("Employee not found")
-        return existing_employee
-
-    def get_employee_by_empID_service(
-            self,
-            organisation_id: uuid.UUID,
-            employee_id: uuid.UUID
+    async def add_existing_user_to_organisation(
+        self,
+        organisation_code: str,
+        user_email: EmailStr,
+        employee_detail_schema: CreateEmployeeDetails,
     ):
-        employee = self.employeeRepo.get_employee_by_employee_id(
-            employee_id,
+        organisation_id = await self.organisation_repo.get_organisation_id(organisation_code)
+        if not organisation_id:
+            raise OraganisationNotFound(organisation_code)
+
+        user = await self.userRepo.get_by_email(user_email=str(user_email))
+        if not user:
+            raise UserNotFound(str(user_email))
+        if user.employee:
+            raise EmployeeAlreadyExists()
+
+        employee_code = await self.employeeRepo.generate_employee_code(organisation_id=organisation_id)
+
+        async with UnitOfWork(self.db):
+            employee_model = Employee(
+                user_id=user.id,
+                organisation_id=organisation_id,
+                employee_code=employee_code,
+                employee_status=EmployeeStatus.ACTIVE,
+            )
+            employee = await self.employeeRepo.create_employee(employee_model)
+
+            details_model = EmployeeDetails(
+                employee_id=employee.id,
+                full_name=user.full_name,
+                dob=employee_detail_schema.dob,
+                gender=employee_detail_schema.gender,
+                marital_status=employee_detail_schema.marital_status,
+                address=employee_detail_schema.address,
+                city=employee_detail_schema.city,
+                state=employee_detail_schema.state,
+            )
+            employee_details = await self.employeeRepo.create_employee_details(details_model)
+
+        return {
+            "employee": employee,
+            "employee_details": employee_details,
+        }
+
+    async def create_employee_service(self, organisation_id: UUID, employee_schema: CreateEmployee):
+        existing_user = await self.userRepo.get_by_email(user_email=str(employee_schema.email))
+        if existing_user:
+            raise EmailAlreadyExists()
+
+        department_id = None
+        if employee_schema.department:
+            department_id = await self.department_repo.get_id_by_name(
+                organisation_id=organisation_id,
+                department_name=employee_schema.department,
+            )
+
+        employee_code = employee_schema.employee_code or await self.employeeRepo.generate_employee_code(
             organisation_id
         )
 
-        if not employee:
-            raise ValueError("Employee not found")
+        async with UnitOfWork(self.db):
+            user_model = User(
+                full_name=employee_schema.full_name,
+                email=str(employee_schema.email),
+                organisation_id=organisation_id,
+                account_type=AccountType.ORGANISATION,
+                status=UserStatus.ACTIVE,
+            )
+            user = await self.userRepo.create(user_model)
 
-        details  = employee.employee_details
-        user = employee.user
+            employee_model = Employee(
+                user_id=user.id,
+                organisation_id=organisation_id,
+                employee_code=employee_code,
+                department_id=department_id,
+                organisation_branch_id=employee_schema.organisation_branch_id,
+                designation=employee_schema.designation,
+                employee_status=employee_schema.employee_status,
+                join_date=employee_schema.join_date,
+            )
+            employee = await self.employeeRepo.create_employee(employee_model)
 
-        return {
-            "full_name": user.full_name if details else None,
-            "email_service": user.email if user else None,
-            "employee_code": employee.employee_code,
+            details_model = EmployeeDetails(
+                employee_id=employee.id,
+                full_name=employee_schema.full_name,
+                dob=employee_schema.employee_details.dob,
+                gender=employee_schema.employee_details.gender,
+                marital_status=employee_schema.employee_details.marital_status,
+                address=employee_schema.employee_details.address,
+                city=employee_schema.employee_details.city,
+                state=employee_schema.employee_details.state,
+            )
+            await self.employeeRepo.create_employee_details(details_model)
 
-            "department": str(employee.department_id),
-            "designation": employee.designation,
+        await email_service.send_welcome_email(email=user.email)
+        return employee
 
-            # Change this according to your EmployeeRoles structure
-            # "role_id": (
-            #     str(employee.employee_roles[0].role_id)
-            #     if employee.employee_roles
-            #     else None
-            # ),
+    async def create_admin_service(self, organisation_code: str, admin_schema: CreateAdminEmployee):
+        organisation_id = await self.organisation_repo.get_organisation_id(organisation_code)
+        if not organisation_id:
+            raise OraganisationNotFound(organisation_code)
 
-            "join_date": employee.join_date,
+        existing_user = await self.userRepo.get_by_email(user_email=str(admin_schema.email))
+        if existing_user:
+            raise EmailAlreadyExists()
 
-            "dob": details.dob if details else None,
+        department_id = None
+        if admin_schema.department:
+            department_id = await self.department_repo.get_id_by_name(
+                organisation_id=organisation_id,
+                department_name=admin_schema.department,
+            )
 
-            "address": details.address if details else None,
-            "city": details.city if details else None,
-            "state": details.state if details else None,
+        employee_code = admin_schema.employee_code or await self.employeeRepo.generate_employee_code(
+            organisation_id
+        )
 
-            "profile_picture": (
-                details.employee_profile_image
-                if details
-                else None
-            ),
-        }
+        async with UnitOfWork(self.db):
+            user_model = User(
+                full_name=admin_schema.full_name,
+                email=str(admin_schema.email),
+                organisation_id=organisation_id,
+                account_type=AccountType.ORGANISATION,
+                status=UserStatus.ACTIVE,
+            )
+            user = await self.userRepo.create(user_model)
 
-    # def get_employee_profile_picture_service(self,organisation_id : uuid.UUID, employee_id : uuid.UUID):
-    def get_all_employee_service(self,organisation_id : uuid.UUID):
+            admin_model = Employee(
+                user_id=user.id,
+                organisation_id=organisation_id,
+                employee_code=employee_code,
+                department_id=department_id,
+                organisation_branch_id=admin_schema.organisation_branch_id,
+                designation=admin_schema.designation,
+                employee_status=admin_schema.employee_status,
+                join_date=admin_schema.join_date,
+            )
+            admin = await self.employeeRepo.create_employee(admin_model)
 
-        return self.employeeRepo.get_all_employee(organisation_id=organisation_id)
+        await email_service.send_welcome_email(email=user.email)
+        return admin
 
-    # ====================================================================================================================
-    #           Admin Assign  and Remove
-    # ====================================================================================================================
-
-    def assign_admin(self, organisation_code : str,employee_code : str):
-        organisation_id = self.organisation_repo.get_organisation_by_code(organisation_code)
-        if not organisation_id :
-            raise
-        employee = self.employeeRepo.get_employee_by_employee_code(organisation_id= organisation_id, employee_code= employee_code)
-        if not employee :
-            raise EmployeeNotFound
-        
-        organisation_role_id = self.organisation_role_repo.get_role(organisation_id= organisation_id, role_name= "ADMIN")
-        new_admin = self.employeeRepo.assign_admin(employee_code,organisation_id,organisation_role_id=organisation_role_id)
-        return new_admin
-
-
-    def remove_admin(self,employee_code : str, organisation_code : str):
-
-        organisation_id = self.organisation_repo.get_organisation_by_code(organisation_code)
-        if not organisation_id :
-            raise
-        employee_id = self.employeeRepo.check_existing_employee(employee_code,organisation_id)
-        if not employee_id :
-            raise EmployeeNotFound
-
-        return self.employeeRepo.remove_admin(employee_code=employee_code ,organisation_id= organisation_id)
-
-##=================================================================================================
-#======================================= Assign Role ========================================
-#=================================================================================================
-
-    def assign_role_to_employee(
+    async def create_employee_service_by_organisation_code(
         self,
-        employee_code : str,
-        organisation_id : UUID,
-        organisation_role_name : str,
-
+        organisation_code: str,
+        employee_schema: CreateEmployee,
     ):
+        organisation_id = await self.organisation_repo.get_organisation_id(organisation_code)
+        if not organisation_id:
+            raise OraganisationNotFound(organisation_code)
 
-        organisation_role_id = self.organisation_role_repo.get_role(organisation_id= organisation_id, role_name= organisation_role_name)
-        if not organisation_role_id :
-            raise
-        employee = self.employeeRepo.get_employee_by_employee_code(employee_code)
-        if not employee :
-            raise
-        self.employeeRepo.assign_role_repo(organisation_id= organisation_id,employee_code= employee_code ,organisation_role_id= organisation_role_id)
+        existing_user = await self.userRepo.get_by_email(user_email=str(employee_schema.email))
+        if existing_user:
+            raise EmailAlreadyExists()
+
+        employee_code = employee_schema.employee_code or await self.employeeRepo.generate_employee_code(
+            organisation_id
+        )
+
+        async with UnitOfWork(self.db):
+            user_model = User(
+                full_name=employee_schema.full_name,
+                email=str(employee_schema.email),
+                organisation_id=organisation_id,
+                account_type=AccountType.ORGANISATION,
+                status=UserStatus.ACTIVE,
+            )
+            user = await self.userRepo.create(user_model)
+
+            employee_model = Employee(
+                user_id=user.id,
+                organisation_id=organisation_id,
+                employee_code=employee_code,
+                organisation_branch_id=employee_schema.organisation_branch_id,
+                designation=employee_schema.designation,
+                employee_status=employee_schema.employee_status,
+                join_date=employee_schema.join_date,
+            )
+            employee = await self.employeeRepo.create_employee(employee_model)
+
+            details_model = EmployeeDetails(
+                employee_id=employee.id,
+                full_name=employee_schema.full_name,
+                dob=employee_schema.employee_details.dob,
+                gender=employee_schema.employee_details.gender,
+                marital_status=employee_schema.employee_details.marital_status,
+                address=employee_schema.employee_details.address,
+                city=employee_schema.employee_details.city,
+                state=employee_schema.employee_details.state,
+            )
+            await self.employeeRepo.create_employee_details(details_model)
 
         return employee
 
-    from datetime import datetime
-    from pathlib import Path
-    from uuid import UUID
-
-    def create_update_employee_profile_image(
-            self,
-            employee_id: UUID,
-            organisation: UUID,
-            image_byte: bytes,
-            filename: str,
-            content_type: str,
+    async def update_employee_service(
+        self,
+        organisation_id: UUID,
+        employeeDetailsSchema: EmployeeDetailsUpdate,
+        employee_code: str,
     ):
-        employee :Employee = self.employeeRepo.employee(
-            employee_id=employee_id,
-            organisation_id=organisation,
+        existing_employee = await self.employeeRepo.get_employee_by_employee_code(
+            organisation_id=organisation_id,
+            employee_code=employee_code,
+        )
+        if not existing_employee or not existing_employee.employee_details:
+            raise ValueError("Employee not exist")
+
+        return await self.employeeRepo.update_employee_details(
+            employee_details=existing_employee.employee_details,
+            details_update=employeeDetailsSchema,
         )
 
+    async def update_employee_status_service(
+        self,
+        organisation_id: UUID,
+        employee_code: str,
+        employee_status_update: EmployeeStatusUpdate,
+    ):
+        existing_employee = await self.employeeRepo.get_employee_by_employee_code(
+            organisation_id=organisation_id,
+            employee_code=employee_code,
+        )
+        if not existing_employee:
+            raise ValueError("Employee not exist")
+
+        return await self.employeeRepo.update_employee_status(
+            employee=existing_employee,
+            employee_status=employee_status_update.employee_status,
+        )
+
+    async def get_employee_service(self, organisation_id: UUID, employee_code: str):
+        existing_employee = await self.employeeRepo.get_employee_by_employee_code(
+            organisation_id=organisation_id,
+            employee_code=employee_code,
+        )
+        if not existing_employee:
+            raise ValueError("Employee not found")
+        return existing_employee
+
+    async def get_employee_by_empID_service(self, organisation_id: UUID, employee_id: UUID):
+        employee = await self.employeeRepo.get_employee_by_employee_id(
+            employee_id=employee_id,
+            organisation_id=organisation_id,
+        )
         if not employee:
             raise ValueError("Employee not found")
 
-        # Get extension from uploaded filename
-        extension = Path(filename).suffix.lower().lstrip(".")
+        details = employee.employee_details
+        user = employee.user
 
+        return {
+            "full_name": user.full_name if user else None,
+            "email": user.email if user else None,
+            "employee_code": employee.employee_code,
+            "department": str(employee.department_id) if employee.department_id else None,
+            "organisation_branch_id": employee.organisation_branch_id,
+            "designation": employee.designation,
+            "join_date": employee.join_date,
+            "dob": details.dob if details else None,
+            "address": details.address if details else None,
+            "city": details.city if details else None,
+            "state": details.state if details else None,
+            "profile_picture": details.employee_profile_image if details else None,
+        }
+
+    async def get_all_employee_service(self, organisation_id: UUID):
+        return await self.employeeRepo.get_all_employee(organisation_id=organisation_id)
+
+    async def assign_admin(self, organisation_code: str, employee_code: str):
+        organisation_id = await self.organisation_repo.get_organisation_id(organisation_code)
+        if not organisation_id:
+            raise OraganisationNotFound(organisation_code)
+
+        employee = await self.employeeRepo.get_employee_by_employee_code(
+            organisation_id=organisation_id,
+            employee_code=employee_code,
+        )
+        if not employee:
+            raise EmployeeNotFound()
+
+        organisation_role_id = await self.organisation_role_repo.get_role(
+            organisation_id=organisation_id,
+            role_name="ORGANISATION_ADMIN",
+        )
+        if not organisation_role_id:
+            raise RoleNotFound("ORGANISATION_ADMIN")
+
+        employee_role = EmployeeRoles(
+            employee_id=employee.id,
+            organisation_roles_id=organisation_role_id,
+        )
+        await self.employeeRepo.assign_employee_role(employee_role)
+        return employee
+
+    async def remove_admin(self, employee_code: str, organisation_code: str):
+        organisation_id = await self.organisation_repo.get_organisation_id(organisation_code)
+        if not organisation_id:
+            raise OraganisationNotFound(organisation_code)
+
+        employee_id = await self.employeeRepo.check_existing_employee(employee_code, organisation_id)
+        if not employee_id:
+            raise EmployeeNotFound()
+
+        await self.employeeRepo.remove_employee_roles(employee_id=employee_id)
+        return True
+
+    async def assign_role_to_employee(
+        self,
+        employee_code: str,
+        organisation_id: UUID,
+        organisation_role_name: str,
+    ):
+        organisation_role_id = await self.organisation_role_repo.get_role(
+            organisation_id=organisation_id,
+            role_name=organisation_role_name,
+        )
+        if not organisation_role_id:
+            raise RoleNotFound(organisation_role_name)
+
+        employee = await self.employeeRepo.get_employee_by_employee_code(
+            organisation_id=organisation_id,
+            employee_code=employee_code,
+        )
+        if not employee:
+            raise EmployeeNotFound()
+
+        employee_role = EmployeeRoles(
+            employee_id=employee.id,
+            organisation_roles_id=organisation_role_id,
+        )
+        await self.employeeRepo.assign_employee_role(employee_role)
+        return employee
+
+    async def create_update_employee_profile_image(
+        self,
+        employee_id: UUID,
+        organisation: UUID,
+        image_byte: bytes,
+        filename: str,
+        content_type: str,
+    ):
+        employee = await self.employeeRepo.get_employee_by_employee_id(
+            employee_id=employee_id,
+            organisation_id=organisation,
+        )
+        if not employee:
+            raise ValueError("Employee not found")
+
+        extension = Path(filename).suffix.lower().lstrip(".")
         if extension not in {"jpg", "jpeg", "png", "webp"}:
             raise ValueError("Unsupported image format")
 
-        # Save image using FileService
-        image_path = self.fileService.save_profile_picture(
+        image_path = await asyncio.to_thread(
+            self.fileService.save_profile_picture,
             organisation_id=organisation,
             employee_code=employee.employee_code,
             captured_at=datetime.now(),
@@ -323,16 +434,12 @@ class EmployeeService:
             extension=extension,
         )
 
-        # Store only relative path in database
-        employee.employee_details.employee_profile_image = image_path
-
-        self.db.add(employee)
-        self.db.commit()
-
+        if employee.employee_details:
+            employee.employee_details.employee_profile_image = image_path
+            self.db.add(employee.employee_details)
+            await self.db.commit()
 
         return {
             "message": "Profile image uploaded successfully",
             "path": image_path,
         }
-
-
