@@ -14,7 +14,7 @@ RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 # Copy requirements
-COPY backend/requirements.txt .
+COPY requirements.txt .
 
 # Install dependencies
 RUN pip install --no-cache-dir --retries=3 -r requirements.txt
@@ -48,13 +48,17 @@ RUN useradd --create-home --uid 10001 appuser
 COPY --from=builder /opt/venv /opt/venv
 
 # Copy application
-COPY --chown=appuser:appuser backend/app/ ./app/
-COPY --chown=appuser:appuser backend/alembic.ini ./alembic.ini
-COPY --chown=appuser:appuser backend/migrations/ ./migrations/
+COPY --chown=appuser:appuser app/ ./app/
+COPY --chown=appuser:appuser alembic.ini ./alembic.ini
+COPY --chown=appuser:appuser migrations/ ./migrations/
+
+# Create runtime directories with non-root ownership (needed for logs, uploads, InsightFace cache, and named volumes)
+RUN mkdir -p /app/logs /app/uploads /home/appuser/.insightface \
+    && chown -R appuser:appuser /app/logs /app/uploads /home/appuser/.insightface
 
 # Run as non-root
 USER appuser
 
-EXPOSE 8001
+EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
