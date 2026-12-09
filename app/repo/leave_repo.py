@@ -9,6 +9,7 @@ from app.core.logging_config import logger
 from app.enums.leave_status import LeaveStatus
 from app.exceptions.exception import AppException
 from app.exceptions.sql_exception import DatabaseInternalError
+from app.models import DepartmentModel, Employee
 from app.models.leave_record_model import LeaveRequest
 from app.schemas.leave_request_schema import LeaveUpdate
 
@@ -204,4 +205,41 @@ class LeaveRepo:
         except Exception as exc:
             await self.db.rollback()
             logger.exception("Internal repository error in LeaveRepo.get_approved_employee_leaves: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def get_by_organisation_and_status(
+        self,
+        organisation_id: UUID,
+        status: LeaveStatus,
+        department_name: str | None = None,
+        employee_code: str | None = None,
+    ) -> List[LeaveRequest]:
+        try:
+            stmt = (
+                select(LeaveRequest)
+                .options(selectinload(LeaveRequest.employee))
+                .where(
+                    LeaveRequest.organization_id == organisation_id,
+                    LeaveRequest.status == status,
+                )
+            )
+            if department_name is not None or employee_code is not None:
+                stmt = stmt.join(Employee, LeaveRequest.employee_id == Employee.id)
+                if employee_code is not None:
+                    stmt = stmt.where(Employee.employee_code == employee_code)
+                if department_name is not None:
+                    stmt = stmt.join(
+                        DepartmentModel,
+                        Employee.department_id == DepartmentModel.id,
+                    ).where(DepartmentModel.name == department_name)
+            result = await self.db.execute(stmt)
+            return list(result.scalars().all())
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in LeaveRepo.get_by_organisation_and_status: %s",
+                exc,
+            )
             raise DatabaseInternalError() from exc

@@ -68,12 +68,12 @@ class Employee(Base,TimestampMixin):
         String(100),
         nullable=True
     )
-    organisation_branch_id:Mapped[UUID]= mapped_column(
+    organisation_branch_id:Mapped[uuid.UUID | None]= mapped_column(
         UUID(as_uuid = True),
         ForeignKey("branches.id"),
         nullable= True
     )
-    supervisor : Mapped[UUID]= mapped_column(
+    supervisor : Mapped[uuid.UUID | None]= mapped_column(
         UUID(as_uuid = True),
         ForeignKey("employees.id"),
         nullable= True

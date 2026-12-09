@@ -27,6 +27,7 @@ class UserRepo:
 
     def _auth_options(self):
         return (
+            selectinload(User.organisation),
             selectinload(User.employee)
             .selectinload(Employee.employee_roles)
             .selectinload(EmployeeRoles.role)
@@ -145,10 +146,23 @@ class UserRepo:
         account_scope: AccountType | str,
     ) -> List[User]:
         try:
+            try:
+                resolved_scope = (
+                    account_scope
+                    if isinstance(account_scope, AccountType)
+                    else AccountType(account_scope)
+                )
+            except ValueError as exc:
+                raise AppException(
+                    message=f"Invalid account scope '{account_scope}'",
+                    status_code=400,
+                    error_code="INVALID_ACCOUNT_SCOPE",
+                ) from exc
+
             stmt = (
                 select(User)
                 .options(selectinload(User.organisation))
-                .where(User.account_type == account_scope)
+                .where(User.account_type == resolved_scope)
             )
             result = await self.db.execute(stmt)
             return list(result.scalars().all())

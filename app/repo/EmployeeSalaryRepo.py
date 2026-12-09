@@ -74,3 +74,40 @@ class EmployeeSalaryRepo:
                 exc,
             )
             raise DatabaseInternalError() from exc
+
+    async def get_by_id(self, structure_id: UUID) -> EmployeeSalaryStructure | None:
+        try:
+            stmt = select(EmployeeSalaryStructure).where(
+                EmployeeSalaryStructure.id == structure_id
+            )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in EmployeeSalaryRepo.get_by_id: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def toggle_status(
+        self,
+        model: EmployeeSalaryStructure,
+    ) -> EmployeeSalaryStructure:
+        try:
+            model.is_active = not model.is_active
+            self.db.add(model)
+            await self.db.commit()
+            await self.db.refresh(model)
+            return model
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in EmployeeSalaryRepo.toggle_status: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc

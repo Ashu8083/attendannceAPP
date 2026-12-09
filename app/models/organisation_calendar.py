@@ -1,5 +1,7 @@
 import uuid
-from sqlalchemy import UniqueConstraint, UUID, ForeignKey, String, Date
+from datetime import date
+
+from sqlalchemy import Date, ForeignKey, String, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.database import Base
@@ -12,7 +14,7 @@ class OrganisationCalendar(Base,TimestampMixin):
     id : Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         primary_key=True,
-        default= uuid.uuid4(),
+        default=uuid.uuid4,
     )
     organisation_id : Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -28,10 +30,10 @@ class OrganisationCalendar(Base,TimestampMixin):
         String(255),
         nullable=False,
     )
-    finance_year_start: Mapped[Date] = mapped_column(
+    finance_year_start: Mapped[date] = mapped_column(
         Date,
     )
-    finance_year_end: Mapped[Date] = mapped_column(
+    finance_year_end: Mapped[date] = mapped_column(
         Date,
     )
     status: Mapped[str] = mapped_column(
@@ -48,6 +50,7 @@ class OrganisationCalendar(Base,TimestampMixin):
     )
     holidays = relationship(
         "Holidays",
+        back_populates="organisation_calendar",
         cascade="all, delete-orphan",
     )
     work_schedule = relationship(

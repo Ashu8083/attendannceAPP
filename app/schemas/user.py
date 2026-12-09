@@ -1,52 +1,41 @@
 from typing import Optional
 
-from pydantic import BaseModel,EmailStr,ConfigDict
+from pydantic import BaseModel, ConfigDict, EmailStr
 
-from datetime import date
-
-from app.enums.user_status_enums import UserStatus
-from app.enums.role_enums import UserRole
-from app.schemas.organisation_schema import OrganisationNameResponse
-from app.enums.role_enums import UserRoleUpdated
 from app.enums.scops import AccountType
+from app.enums.user_status_enums import UserStatus
+from app.schemas.organisation_schema import OrganisationNameResponse
 
 
-class UserCreation(BaseModel): # for only org_admin creation 
-    full_name : str
-    email : EmailStr
-    organisation_code : str | None
-    role_name : Optional[str] = "SYSTEM_VIEWER"
-    account_type : Optional[AccountType] = AccountType.ORGANISATION
-
+class UserCreation(BaseModel):
+    full_name: str
+    email: EmailStr
+    organisation_code: str | None = None
+    role_name: Optional[str] = "SYSTEM_VIEWER"
+    account_type: Optional[AccountType] = AccountType.ORGANISATION
 
 
 class UserUpdate(BaseModel):
-    full_name :Optional[str] = None
-    email : Optional[EmailStr] = None
-    password_hash : Optional[str] = None
-    organisation_code : Optional[str] = None
-    account_type: Optional[AccountType] = AccountType.SYSTEM
-    join_date :Optional[date] = None
+    full_name: Optional[str] = None
+    email: Optional[EmailStr] = None
+    password_hash: Optional[str] = None
+    account_type: Optional[AccountType] = None
+
 
 class UserStatusUpdate(BaseModel):
-    status : UserStatus
+    status: UserStatus
+
 
 class UserUpdatePassword(BaseModel):
-    email :EmailStr
-    password_hash : str
+    email: EmailStr
+    password_hash: str
+
 
 class UserDetailsRespone(BaseModel):
-    full_name :str
-    email : EmailStr
+    full_name: str
+    email: EmailStr
     account_type: Optional[AccountType]
-    status : UserStatus
+    status: UserStatus
+    organisation: Optional[OrganisationNameResponse] = None
 
-    organisation :OrganisationNameResponse
-    model_config =ConfigDict(from_attributes=True)
-
-
-
-
-
-
-    
+    model_config = ConfigDict(from_attributes=True)

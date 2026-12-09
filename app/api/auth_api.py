@@ -1,12 +1,16 @@
+from uuid import UUID
+
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Security
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from fastapi.security import HTTPBearer
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.dependancy.service_dependancy import get_auth_service
+from app.exceptions.custom_exception import TokenInValid
 from app.schemas.auth_schema import AuthResponse, RefreshAccessToken
 from app.schemas.otp_schema import OTPSchema
 from app.schemas.userdevice_schema import UserDeviceCreate
+from app.security.jwt_handler import decode_token
 from app.service.auth_service import AuthService
 
 bearer_scheme = HTTPBearer()
@@ -20,9 +24,7 @@ async def get_otp_login(
     email: str = Form(...),
     auth_service: AuthService = Depends(get_auth_service),
 ):
-    auth = await auth_service.generate_otp_service(email, background_task=back_ground_task)
-    if not auth:
-        raise ValueError("Failed to generate OTP")
+    await auth_service.generate_otp_service(email, background_task=back_ground_task)
     return JSONResponse(
         status_code=200,
         content={
@@ -77,12 +79,23 @@ async def refresh_access_token(
 async def logout(
     user_email: str,
     device_unique: str,
-    credentials=Security(bearer_scheme),
+    credentials: HTTPAuthorizationCredentials = Security(bearer_scheme),
     auth_service: AuthService = Depends(get_auth_service),
 ):
-    auth_response = await auth_service.logout(user_email, device_unique)
-    if not auth_response:
-        raise ValueError("Failed to logout")
+    payload = decode_token(credentials.credentials)
+    if payload.get("token_type") != "access":
+        raise TokenInValid()
+
+    try:
+        token_user_id = UUID(str(payload.get("user_id")))
+    except ValueError as exc:
+        raise TokenInValid() from exc
+
+    await auth_service.logout(
+        user_email=user_email,
+        device_unique=device_unique,
+        authenticated_user_id=token_user_id,
+    )
     return JSONResponse(
         status_code=200,
         content=jsonable_encoder(

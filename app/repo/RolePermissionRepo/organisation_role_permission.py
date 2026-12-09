@@ -154,6 +154,60 @@ class OrganisationLevelRolePermissionsRepo:
             )
             raise DatabaseInternalError() from exc
 
+    async def get_permission_by_name(
+        self,
+        permission_name: str,
+        organisation_only: bool = True,
+    ) -> Permission | None:
+        try:
+            stmt = select(Permission).where(Permission.name == permission_name)
+            if organisation_only:
+                stmt = stmt.where(
+                    Permission.assignable.is_(True),
+                    Permission.scope == PermissionScopEnumUpdate.ORGANIZATION,
+                )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationLevelRolePermissionsRepo.get_permission_by_name: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def create_role_permissions_bulk(
+        self,
+        mappings: List[OrganisationLevelRolePermissions],
+    ) -> List[OrganisationLevelRolePermissions]:
+        try:
+            created: List[OrganisationLevelRolePermissions] = []
+            for mapping in mappings:
+                stmt = select(OrganisationLevelRolePermissions).where(
+                    OrganisationLevelRolePermissions.organisation_role_id == mapping.organisation_role_id,
+                    OrganisationLevelRolePermissions.permission_id == mapping.permission_id,
+                )
+                res = await self.db.execute(stmt)
+                existing = res.scalars().first()
+                if existing is not None:
+                    created.append(existing)
+                else:
+                    self.db.add(mapping)
+                    created.append(mapping)
+            await self.db.commit()
+            return created
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationLevelRolePermissionsRepo.create_role_permissions_bulk: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
     async def get_all_permission_organisation(self) -> List[Permission]:
         try:
             stmt = select(Permission).where(
@@ -175,7 +229,6 @@ class OrganisationLevelRolePermissionsRepo:
     async def get_all_system_permission(self) -> List[Permission]:
         try:
             stmt = select(Permission).where(
-                Permission.assignable.is_(False),
                 Permission.scope == PermissionScopEnumUpdate.SYSTEM,
             )
             result = await self.db.execute(stmt)

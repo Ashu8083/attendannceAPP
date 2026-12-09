@@ -10,12 +10,15 @@ from app.repo.RolePermissionRepo.role_repo import RolePermissionRepo
 from app.repo.RolePermissionRepo.system_role_permission_repo import SystemRoleRepo
 from app.repo.attendance_evidance_repo import AttendanceEvidenceRepo
 from app.repo.attendance_record_repo import AttendanceRepo
+from app.repo.branch_repo import BranchRepo
 from app.repo.department_repo import DepartmentRepo
+from app.repo.employee_document_repo import EmployeeDocumentRepo
 from app.repo.employee_face_repo import EmployeeFaceRepo
 from app.repo.employee_repo import EmployeeRepo
 from app.repo.leave_repo import LeaveRepo
 from app.repo.organisation_calender_repo import OrganisationCalendarRepo
 from app.repo.organisation_repo import OrganisationRepo
+from app.repo.subscription_repo import SubscriptionRepo
 from app.repo.team_repo import TeamRepo
 from app.repo.token_repo import TokenRepo
 from app.repo.user_device_repo import UserDeviceDetailRepo
@@ -23,7 +26,9 @@ from app.repo.user_repo import UserRepo
 from app.service.TeamService import TeamService
 from app.service.attendance_service import AttendanceService
 from app.service.auth_service import AuthService
+from app.service.branch_service import BranchService
 from app.service.department_service import DepartmentService
+from app.service.employee_document_service import EmployeeDocumentService
 from app.service.employee_face_service import EmployeeFaceService
 from app.service.employee_services import EmployeeService
 from app.service.leave_service import LeaveService
@@ -43,7 +48,8 @@ from app.utils.loacl_storage_implementation import LocalFileService
 def get_organaistion_service(db: AsyncSession = Depends(get_db)):
     repo = OrganisationRepo(db)
     organaistion_deful_role = DefaultRolePermissionService(db)
-    return OrganisationService(repo, organaistion_deful_role)
+    subscription_repo = SubscriptionRepo(db)
+    return OrganisationService(repo, organaistion_deful_role, subscription_repo)
 
 
 def get_user_service(db: AsyncSession = Depends(get_db)):
@@ -161,3 +167,22 @@ def get_organisation_calendar_service(db: AsyncSession = Depends(get_db)):
 def get_team_service(db: AsyncSession = Depends(get_db)):
     team_repo = TeamRepo(db)
     return TeamService(team_repo, db)
+
+
+def get_branch_service(db: AsyncSession = Depends(get_db)) -> BranchService:
+    branch_repo = BranchRepo(db)
+    organisation_repo = OrganisationRepo(db)
+    return BranchService(branch_repo=branch_repo, organisation_repo=organisation_repo)
+
+
+def get_employee_document_service(
+    db: AsyncSession = Depends(get_db),
+) -> EmployeeDocumentService:
+    document_repo = EmployeeDocumentRepo(db)
+    employee_repo = EmployeeRepo(db)
+    file_service = LocalFileService("uploads")
+    return EmployeeDocumentService(
+        document_repo=document_repo,
+        employee_repo=employee_repo,
+        file_service=file_service,
+    )

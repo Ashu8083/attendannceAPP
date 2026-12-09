@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import BackgroundTasks
@@ -11,7 +11,13 @@ from app.db.UnitOfWork import UnitOfWork
 from app.email_service.service import email_service
 from app.enums.scops import AccountType
 from app.enums.token_schema import TokenSchema
-from app.exceptions.custom_exception import OtpInValid, TokenInValid, UserNotFound
+from app.enums.user_status_enums import UserStatus
+from app.exceptions.custom_exception import (
+    OtpInValid,
+    PermissionDenied,
+    TokenInValid,
+    UserNotFound,
+)
 from app.models.temp_otp_storage import TempOtpStorage
 from app.models.token import Token
 from app.repo.AuthRepo import AuthRepo
@@ -26,7 +32,12 @@ from app.schemas.auth_schema import AuthResponse, RefreshAccessToken
 from app.schemas.otp_schema import OTPSchema
 from app.schemas.user_device_schema import CreateUserDeviceSchema
 from app.schemas.userdevice_schema import UserDeviceCreate
-from app.security.jwt_handler import create_access_token, create_refresh_token, decode_token
+from app.security.jwt_handler import (
+    ACCESS_TOKEN_EXPIRE_MINUTES,
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+)
 from app.service.user_device_service import UserDeviceAndTokenService
 
 
@@ -50,6 +61,24 @@ class AuthService:
         self.sys_role_repo = system_role_repo
         self.user_device_repo = user_device_repo
         self.user_device_and_token_service = user_device_and_token_service
+
+    @staticmethod
+    def _ensure_user_active(user) -> None:
+        user_status = getattr(user, "status", None)
+        if isinstance(user_status, UserStatus) and user_status != UserStatus.ACTIVE:
+            raise PermissionDenied()
+
+    @staticmethod
+    def _normalize_device_schema(
+        user_device: UserDeviceCreate | CreateUserDeviceSchema,
+    ) -> UserDeviceCreate:
+        if isinstance(user_device, CreateUserDeviceSchema):
+            return UserDeviceCreate(
+                device_type=user_device.device_type,
+                device_unique_id=user_device.user_device_unique_id,
+                firebaseFCM_token=user_device.firebaseFCMToken,
+            )
+        return user_device
 
     def _collect_permissions(self, user) -> tuple[set[str], UUID | None]:
         permissions: set[str] = set()
@@ -76,12 +105,17 @@ class AuthService:
 
         return permissions, employee_id
 
-    async def verify_otp(self, otp_schema: OTPSchema, user_device: CreateUserDeviceSchema):
+    async def verify_otp(
+        self,
+        otp_schema: OTPSchema,
+        user_device: UserDeviceCreate | CreateUserDeviceSchema,
+    ):
         logger.info(f"verify otp for user {otp_schema.user_email}")
         user = await self.user_repo.get_by_email(str(otp_schema.user_email))
         if not user:
             logger.info(f"user with email {otp_schema.user_email} not found")
             raise UserNotFound(f"User with email {otp_schema.user_email} not found")
+        self._ensure_user_active(user)
 
         otp = await self.auth_repo.get_active_otp(user.id)
         if not otp or otp.otp != otp_schema.otp:
@@ -95,20 +129,13 @@ class AuthService:
             organisation_id=user.organisation_id,
             employee_id=employee_id,
         )
-        if not access_token:
-            raise Exception(f"access_token not generated for user {user.id}")
-
         refresh_expires_at, refresh_token = create_refresh_token(
             user.id,
             user_role=user.account_type,
             organisation_id=user.organisation_id,
         )
 
-        user_device_schema = UserDeviceCreate(
-            device_type=user_device.device_type,
-            device_unique_id=user_device.device_unique_id,
-            firebaseFCM_token=user_device.firebaseFCM_token,
-        )
+        user_device_schema = self._normalize_device_schema(user_device)
         token_schema = TokenSchema(
             user_id=user.id,
             device_id=None,
@@ -129,44 +156,59 @@ class AuthService:
             access_token=access_token,
             refresh_token=refresh_token,
             token_type="Bearer",
-            expires_in=3600,
+            expires_in=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
             permission_list=list(permissions),
         )
 
-    async def logout(self, user_email: str, device_unique: str):
-        user_id = await self.user_repo.get_id_by_email(user_email)
-        if not user_id:
+    async def logout(
+        self,
+        user_email: str,
+        device_unique: str,
+        authenticated_user_id: UUID | None = None,
+    ):
+        user = await self.user_repo.get_by_email(user_email)
+        if not user:
             raise UserNotFound(f"User with email {user_email} not found")
+
+        if authenticated_user_id is not None and user.id != authenticated_user_id:
+            raise PermissionDenied()
+
+        try:
+            device_uuid = UUID(str(device_unique))
+        except ValueError as exc:
+            raise TokenInValid() from exc
 
         async with UnitOfWork(self.db):
             _, user_device = await self.user_device_and_token_service.make_logout_and_revoke_refresh_token(
-                user_id,
-                device_unique,
+                user.id,
+                device_uuid,
             )
-        logger.info("user got logged out from the system user_id :%s", user_id)
+        logger.info("user got logged out from the system user_id :%s", user.id)
         return user_device
 
     async def generate_otp_service(self, user_email: str, background_task: BackgroundTasks):
-        user_id = await self.user_repo.get_id_by_email(user_email)
-        if not user_id:
+        user = await self.user_repo.get_by_email(user_email)
+        if not user:
             raise UserNotFound(f"User with email {user_email} not found")
+        self._ensure_user_active(user)
 
         otp_code = generate_otp_for_user()
-        expire_time = (datetime.now() + timedelta(minutes=5)).time()
-        temp_otp = await self.auth_repo.get_otp_by_user_id(user_id)
+        expires_at = datetime.now() + timedelta(minutes=5)
+        expire_time = expires_at.time()
+        temp_otp = await self.auth_repo.get_otp_by_user_id(user.id)
 
         if temp_otp:
             temp_otp.otp = otp_code
-            temp_otp.date = date.today()
+            temp_otp.date = expires_at
             temp_otp.is_expired = False
             temp_otp.expire_time = expire_time
             otp_model = await self.auth_repo.commit_otp(temp_otp)
         else:
             new_otp = TempOtpStorage(
                 otp=otp_code,
-                date=date.today(),
+                date=expires_at,
                 expire_time=expire_time,
-                user_id=user_id,
+                user_id=user.id,
                 is_expired=False,
             )
             otp_model = await self.auth_repo.create_otp(new_otp)
@@ -175,17 +217,31 @@ class AuthService:
             email_service.send_otp,
             email=user_email,
             otp=otp_model.otp,
+            name=user.full_name,
         )
         return otp_model
 
     async def refresh_access_token(self, authSchema: RefreshAccessToken):
+        payload = decode_token(authSchema.refresh_token)
+        if payload.get("token_type") != "refresh":
+            raise TokenInValid()
+
         user = await self.user_repo.get_by_email(str(authSchema.user_email))
         if not user:
             raise UserNotFound(f"User with email {authSchema.user_email} not found")
+        self._ensure_user_active(user)
+
+        if str(user.id) != str(payload.get("user_id")):
+            raise TokenInValid()
+
+        try:
+            device_uuid = UUID(str(authSchema.device_unique_id))
+        except ValueError as exc:
+            raise TokenInValid() from exc
 
         device = await self.user_device_repo.get_user_active_device(
             user.id,
-            authSchema.device_unique_id,
+            device_uuid,
         )
         if not device:
             raise TokenInValid()
@@ -195,6 +251,10 @@ class AuthService:
             device_id=device.id,
         )
         if not db_store_refresh_token or db_store_refresh_token.refresh_token != authSchema.refresh_token:
+            raise TokenInValid()
+
+        now_utc_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+        if db_store_refresh_token.expires_at <= now_utc_naive:
             raise TokenInValid()
 
         permissions, employee_id = self._collect_permissions(user)
@@ -226,15 +286,19 @@ class AuthService:
             access_token=access_token,
             refresh_token=new_refresh_token,
             token_type="Bearer",
-            expires_in=3600,
+            expires_in=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
             permission_list=list(permissions),
         )
 
     async def verify_access_token(self, token: str) -> AuthContext:
         payload = decode_token(token)
-        user = await self.user_repo.get_by_id(payload["user_id"])
+        if payload.get("token_type") != "access":
+            raise TokenInValid()
+
+        user = await self.user_repo.get_by_id(payload.get("user_id"))
         if not user:
             raise UserNotFound()
+        self._ensure_user_active(user)
 
         permissions, employee_id = self._collect_permissions(user)
 

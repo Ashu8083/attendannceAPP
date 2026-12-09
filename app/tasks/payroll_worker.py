@@ -1,42 +1,39 @@
-from celery import shared_task,group
-
-from app.core.logging_config import logger
 from datetime import date
-from sqlalchemy.orm import Session
-
-
-from app.enums.attandance_status import AttendanceStatus
-from app.enums.employee_status import EmployeeStatus
-from app.enums.salary_component_enum import SalaryComponentEnum
-from app.db.database import SessionLocal
-from app.models import Organisation, Employee, Branch, Organisation, Attendance, LeaveRequest, EmployeeSalaryStructure,SalaryComponent
-from app.models.organisation_payroll_rule import OrganisationPayrollRule
-
+from decimal import Decimal
 from uuid import UUID
 
-from app.models import PaySlip
+from celery import group, shared_task
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
 
-
-
-
-# def get_active_organisation(
-# ):
-#     db = SessionLocal()
-#     organisation_branch= (db.query(Branch).join(OrganisationPayrollRule).filter(
-#         Branch.is_active == True,
-#         Branch.organisation_id == OrganisationPayrollRule.organisation_id,
-#     ).first())
-#     if not organisation_branch:
-#         raise Exception("No active organisation found")
-#     return organisation_branch,db
-
+from app.core.logging_config import logger
+from app.db.database import SessionLocal
+from app.enums.attandance_status import AttendanceStatus
+from app.enums.employee_status import EmployeeStatus
+from app.enums.pay_roll_eums import PayrollStatus
+from app.enums.salary_component_enum import SalaryComponentEnum
+from app.models import (
+    Attendance,
+    Branch,
+    Employee,
+    EmployeeSalaryStructure,
+    Organisation,
+    PayRoll,
+    PaySlip,
+    SalaryComponent,
+)
 
 
 @shared_task(name="app.tasks.process_organisation_payroll")
 def process_organisation_payroll(
     organisation_id: str,
-    branch_id: str
+    branch_id: str,
+    month: int | None = None,
+    year: int | None = None,
 ):
+    today = date.today()
+    target_month = month or today.month
+    target_year = year or today.year
 
     db = SessionLocal()
     try:
@@ -53,29 +50,59 @@ def process_organisation_payroll(
         if not employee_ids:
             return {
                 "status": "no_employees",
-                "branch_id": branch_id
+                "branch_id": branch_id,
             }
 
-        # Create one task signature per employee
         employee_tasks = group(
             process_employee_payroll.s(
                 employee_id,
                 organisation_id,
-                branch_id
+                branch_id,
+                target_month,
+                target_year,
             )
             for employee_id in employee_ids
         )
 
-        # Execute employee tasks in parallel
         result = employee_tasks.apply_async()
         return {
             "status": "employees_scheduled",
             "branch_id": branch_id,
             "total_employees": len(employee_ids),
-            "group_id": result.id
+            "month": target_month,
+            "year": target_year,
+            "group_id": result.id,
         }
     finally:
         db.close()
+
+
+def _get_or_create_payroll(
+    db: Session,
+    branch_id: UUID,
+    month: int,
+    year: int,
+) -> PayRoll:
+    payroll = (
+        db.query(PayRoll)
+        .filter(
+            PayRoll.organisation_branch_id == branch_id,
+            PayRoll.payroll_month == month,
+            PayRoll.payroll_year == year,
+        )
+        .first()
+    )
+    if payroll is None:
+        payroll = PayRoll(
+            organisation_branch_id=branch_id,
+            payroll_month=month,
+            payroll_year=year,
+            status=PayrollStatus.DRAFT,
+        )
+        db.add(payroll)
+        db.flush()
+    return payroll
+
 
 @shared_task(name="app.tasks.process_employee_payroll")
 def process_employee_payroll(
@@ -83,53 +110,63 @@ def process_employee_payroll(
     organisation_id: str,
     branch_id: str,
     month: int,
-    year: int
+    year: int,
 ):
-
     db = SessionLocal()
-
     try:
+        emp_uuid = UUID(employee_id)
+        org_uuid = UUID(organisation_id)
+        branch_uuid = UUID(branch_id)
+
         attendance = get_employee_attendance(
-            employee_id=UUID(employee_id),
-            organisation_id=UUID(organisation_id),
+            employee_id=emp_uuid,
+            organisation_id=org_uuid,
             month=month,
             year=year,
-            branch_id=UUID(branch_id),
-            db=db
+            branch_id=branch_uuid,
+            db=db,
         )
 
         salary = calculate_salary(
-            employee_id=UUID(employee_id),
-            branch_id=UUID(branch_id),
-            organisation_id=UUID(organisation_id),
+            employee_id=emp_uuid,
+            branch_id=branch_uuid,
+            organisation_id=org_uuid,
             employee_absences=attendance["employee_absences"],
             employee_present_days=attendance["employee_present_days"],
-            db=db
+            db=db,
+        )
+
+        payroll = _get_or_create_payroll(
+            db=db,
+            branch_id=branch_uuid,
+            month=month,
+            year=year,
         )
 
         pay_slip = create_payslip(
-            employee_id=UUID(employee_id),
+            payroll_id=payroll.id,
+            employee_id=emp_uuid,
             total_present_days=attendance["employee_present_days"],
             gross_salary=salary["total_salary"],
+            total_earnings=salary["total_earnings"],
             total_deduction=salary["total_deduction"],
             net_salary=salary["net_salary"],
             total_absent=attendance["employee_absences"],
-            db=db
+            db=db,
         )
 
         db.commit()
+        db.refresh(pay_slip)
 
         return {
             "status": "success",
             "employee_id": employee_id,
-            "payslip_id": str(pay_slip.id)
+            "payslip_id": str(pay_slip.id),
         }
 
     except Exception:
         db.rollback()
-        logger.exception(
-            f"Payroll processing failed for employee {employee_id}"
-        )
+        logger.exception(f"Payroll processing failed for employee {employee_id}")
         raise
 
     finally:
@@ -137,16 +174,19 @@ def process_employee_payroll(
 
 
 def get_active_employees(
-        organisation_id: UUID,
-        branch_id: UUID,
-        db : Session):
-
-
-    employees = db.query(Employee.id).filter(
-        Employee.organisation_id == organisation_id,
-        Employee.organisation_branch_id == branch_id,
-        Employee.employee_status == EmployeeStatus.ACTIVE,
-    ).all()
+    organisation_id: UUID,
+    branch_id: UUID,
+    db: Session,
+):
+    employees = (
+        db.query(Employee.id)
+        .filter(
+            Employee.organisation_id == organisation_id,
+            Employee.organisation_branch_id == branch_id,
+            Employee.employee_status == EmployeeStatus.ACTIVE,
+        )
+        .all()
+    )
 
     if not employees:
         logger.error("No active employees found")
@@ -157,67 +197,45 @@ def get_active_employees(
 
 
 def get_employee_attendance(
-        db : Session,
-        employee_id: UUID,
-        organisation_id: UUID,
-        day: int,
-        month : int,
-        year : int,
-        branch_id: UUID,
+    db: Session,
+    employee_id: UUID,
+    organisation_id: UUID,
+    month: int,
+    year: int,
+    branch_id: UUID,
+    day: int = 1,
 ):
-
     start_date = date(year=year, month=month, day=day)
     if month == 12:
-        end_date = date(year + 1, 1, day)
+        end_date = date(year + 1, 1, 1)
     else:
-        end_date = date(year, month + 1, day)
+        end_date = date(year, month + 1, 1)
 
-    employee_present_days = db.query(Attendance).filter(
-        Attendance.employee_id == employee_id,
-        Attendance.organisation_id == organisation_id,
-        Attendance.branches == branch_id,
-        Attendance.status == AttendanceStatus.PRESENT,
-        Attendance.attendance_date >= start_date,
-        Attendance.attendance_date <= end_date,
-    ).count()
+    employee_present_days = (
+        db.query(Attendance)
+        .filter(
+            Attendance.employee_id == employee_id,
+            Attendance.organisation_id == organisation_id,
+            Attendance.branches == branch_id,
+            Attendance.status == AttendanceStatus.PRESENT,
+            Attendance.attendance_date >= start_date,
+            Attendance.attendance_date < end_date,
+        )
+        .count()
+    )
 
-    logger.info(f"for {employee_id}, in organisation branch_id {branch_id} employee attendance :- {employee_present_days}")
-
-    if not employee_present_days:
-        logger.info("No employee attendance found")
-
-    employee_absences = db.query(Attendance).filter(
-        Attendance.employee_id == employee_id,
-        Attendance.organisation_id == organisation_id,
-        Attendance.branches == branch_id,
-        Attendance.status == AttendanceStatus.ABSENT,
-        Attendance.attendance_date >= start_date,
-        Attendance.attendance_date <= end_date,
-    ).count()
-    if not employee_absences:
-        logger.info("No employee absence found")
-    logger.info(f"employee attendance :- {employee_absences}")
-
-    # employee_leave = db.query(Attendance).filter(
-    #     Attendance.employee_id == employee_id,
-    #     Attendance.organisation_id == organisation_id,
-    #     Attendance.branches == branch_id,
-    #     Attendance.status == AttendanceStatus.LEAVE,
-    #     Attendance.is_deleted == False,
-    #     Attendance.date >= start_date,
-    #     Attendance.date <= end_date,
-    # ).count()
-
-    # employee_leave = db.query(LeaveRequest).filter(
-    #     LeaveRequest.employee_id == employee_id,
-    #     LeaveRequest.date >= start_date,
-    #     LeaveRequest.date <= end_date,
-    # )
-    #
-    # if not employee_leave:
-    #     logger.info(f"employee attendance :- {employee_leave}")
-
-
+    employee_absences = (
+        db.query(Attendance)
+        .filter(
+            Attendance.employee_id == employee_id,
+            Attendance.organisation_id == organisation_id,
+            Attendance.branches == branch_id,
+            Attendance.status == AttendanceStatus.ABSENT,
+            Attendance.attendance_date >= start_date,
+            Attendance.attendance_date < end_date,
+        )
+        .count()
+    )
 
     return {
         "employee_absences": employee_absences,
@@ -226,106 +244,148 @@ def get_employee_attendance(
 
 
 def calculate_salary(
-        employee_id: UUID ,
-        branch_id: UUID,
-        organisation_id: UUID,
-        employee_absences: int,
-        employee_present_days: int,
-        db : Session,
-        ) :
-
-    employee_salary_structure_model = db.query(EmployeeSalaryStructure).filter(
-        EmployeeSalaryStructure.employee_id == employee_id,
-        EmployeeSalaryStructure.organisation_id == organisation_id,
-        EmployeeSalaryStructure.is_active == True ,
-        EmployeeSalaryStructure.effective_to <= date.today(),
-    ).first()
+    employee_id: UUID,
+    branch_id: UUID,
+    organisation_id: UUID,
+    employee_absences: int,
+    employee_present_days: int,
+    db: Session,
+):
+    today = date.today()
+    employee_salary_structure_model = (
+        db.query(EmployeeSalaryStructure)
+        .join(Employee, Employee.id == EmployeeSalaryStructure.employee_id)
+        .filter(
+            EmployeeSalaryStructure.employee_id == employee_id,
+            Employee.organisation_id == organisation_id,
+            EmployeeSalaryStructure.is_active == True,
+            EmployeeSalaryStructure.effective_from <= today,
+            or_(
+                EmployeeSalaryStructure.effective_to.is_(None),
+                EmployeeSalaryStructure.effective_to >= today,
+            ),
+        )
+        .first()
+    )
 
     if not employee_salary_structure_model:
         raise Exception("No employee salary structure found")
 
-    deduction = db.query(SalaryComponent).filter(
-        SalaryComponent.employee_id == employee_id,
-        SalaryComponent.employee_structure_id == employee_salary_structure_model.id,
-        SalaryComponent.component_type == SalaryComponentEnum.DEDUCTION,
-    ).all()
-
-    if not deduction:
-        logger.info("employee deduction not found")
-
-    deduction_amount = 0
-    deduction_amount = sum(x.amount for x in deduction)
-
-
-    bonus  = db.query(SalaryComponent).filter(
-        SalaryComponent.employee_id == employee_id,
-        SalaryComponent.employee_structure_id == employee_salary_structure_model.id,
-        SalaryComponent.component_type == SalaryComponentEnum.EARRING,
-        SalaryComponent.is_active == True).all()
-
-    if not bonus:
-        logger.info("employee bonus not found")
-
-    bonus_amount = 0
-    bonus_amount = sum(x.amount for x in bonus)
-
-    total_salary = (
-        employee_salary_structure_model.basic_salary
-        + employee_salary_structure_model.hra
-        + employee_salary_structure_model.conveyance
-        + bonus_amount
+    deductions = (
+        db.query(SalaryComponent)
+        .filter(
+            SalaryComponent.employee_id == employee_id,
+            SalaryComponent.employee_structure_id == employee_salary_structure_model.id,
+            SalaryComponent.component_type == SalaryComponentEnum.DEDUCTION,
+            SalaryComponent.is_active == True,
+        )
+        .all()
+    )
+    deduction_amount = sum(
+        (Decimal(str(x.amount or 0)) for x in deductions),
+        Decimal("0.00"),
     )
 
-    net_salary = total_salary - deduction_amount
-    # lop_deduction = (net_salary / Decimal("30")) * De
+    bonuses = (
+        db.query(SalaryComponent)
+        .filter(
+            SalaryComponent.employee_id == employee_id,
+            SalaryComponent.employee_structure_id == employee_salary_structure_model.id,
+            SalaryComponent.component_type == SalaryComponentEnum.EARRING,
+            SalaryComponent.is_active == True,
+        )
+        .all()
+    )
+    bonus_amount = sum(
+        (Decimal(str(x.amount or 0)) for x in bonuses),
+        Decimal("0.00"),
+    )
 
-    net_salary =  net_salary- ((net_salary / 30) * employee_present_days)
+    base_total = (
+        Decimal(str(employee_salary_structure_model.basic_salary or 0))
+        + Decimal(str(employee_salary_structure_model.hra or 0))
+        + Decimal(str(employee_salary_structure_model.conveyance or 0))
+    )
+    total_salary = (base_total + bonus_amount).quantize(Decimal("0.01"))
+
+    daily_rate = total_salary / Decimal("30")
+    lop_deduction = (daily_rate * Decimal(employee_absences)).quantize(Decimal("0.01"))
+    total_deduction = (deduction_amount + lop_deduction).quantize(Decimal("0.01"))
+    net_salary = max(
+        Decimal("0.00"),
+        (total_salary - total_deduction).quantize(Decimal("0.01")),
+    )
 
     return {
         "employee_absences": employee_absences,
         "employee_present_days": employee_present_days,
-        "total_salary": total_salary,
-        "net_salary": net_salary,
+        "total_salary": float(total_salary),
+        "total_earnings": float(total_salary),
+        "total_deduction": total_deduction,
+        "net_salary": float(net_salary),
     }
 
 
-    return None
-
 def calculate_payroll(
-        organisation: Organisation,
-        employee: Employee,
-    branch: Branch,):
-    return None
-def create_payslip(
-        employee_id: UUID,
-        total_present_days: int,
-        gross_salary: float,
-        total_deduction: float,
-        net_salary: float,
-        total_absent: int,
-        db: Session,
+    organisation: Organisation,
+    employee: Employee,
+    branch: Branch,
 ):
+    return None
 
 
-        pay_slip_model = PaySlip(
-            employee_id = employee_id,
-            total_working_days = total_present_days,
-            paid_days = 0 ,
-            lop_days = total_absent,
-            gross_salary = gross_salary,
-            total_earning = 0,
-            total_deduction = total_deduction,
-            net_salary = net_salary
+def create_payslip(
+    payroll_id: UUID,
+    employee_id: UUID,
+    total_present_days: int,
+    gross_salary: float,
+    total_deduction: Decimal | float,
+    net_salary: float,
+    total_absent: int,
+    db: Session,
+    total_earnings: float | None = None,
+):
+    earnings_value = gross_salary if total_earnings is None else total_earnings
+    deduction_decimal = Decimal(str(total_deduction)).quantize(Decimal("0.01"))
+
+    existing = (
+        db.query(PaySlip)
+        .filter(
+            PaySlip.payroll_id == payroll_id,
+            PaySlip.employee_id == employee_id,
         )
+        .first()
+    )
+    if existing is not None:
+        existing.total_working_days = total_present_days
+        existing.paid_days = total_present_days
+        existing.lop_days = total_absent
+        existing.gross_salary = gross_salary
+        existing.total_earnings = earnings_value
+        existing.total_deductions = deduction_decimal
+        existing.net_salary = net_salary
+        db.add(existing)
+        db.flush()
+        return existing
 
-        db.add(pay_slip_model)
-        db.commit()
-        db.refresh(pay_slip_model)
+    pay_slip_model = PaySlip(
+        payroll_id=payroll_id,
+        employee_id=employee_id,
+        total_working_days=total_present_days,
+        paid_days=total_present_days,
+        lop_days=total_absent,
+        gross_salary=gross_salary,
+        total_earnings=earnings_value,
+        total_deductions=deduction_decimal,
+        net_salary=net_salary,
+    )
+    db.add(pay_slip_model)
+    db.flush()
+    return pay_slip_model
 
-        return pay_slip_model
 
 def send_payslip_email(
-        organisation: Organisation,
-        employee: Employee,
+    organisation: Organisation,
+    employee: Employee,
 ):
     return None

@@ -31,16 +31,18 @@ class DepartmentModel(Base,TimestampMixin):
             name = "uq_department_org_name"
         ),
         Index(
+            "idx_department_org_name",
             "organisation_id",
-                "name",)
+            "name",
+        )
     )
     name : Mapped[str] = mapped_column(
         String(25)
     )
-    department_head : Mapped[uuid.UUID] = mapped_column(
+    department_head : Mapped[uuid.UUID | None] = mapped_column(
                     UUID(as_uuid=True),
                     ForeignKey("employees.id"),
-                    nullable = False
+                    nullable=True,
     )
 
     organisation_id: Mapped[uuid.UUID] = mapped_column(

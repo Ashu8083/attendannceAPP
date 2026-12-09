@@ -13,6 +13,7 @@ class EmployeeDetails(Base, TimestampMixin):
 
     __table_args__ = (
         Index(
+            "idx_employee_identity",
             "employee_id",
             "full_name",
             "dob",
@@ -20,16 +21,16 @@ class EmployeeDetails(Base, TimestampMixin):
             "marital_status",
         ),
         Index(
-            "idx_city"
+            "idx_city",
             "employee_id",
             "full_name",
-            "city"
-    ),
+            "city",
+        ),
         Index(
-            "idx_employee_profile_image"
+            "idx_employee_profile_image",
             "employee_id",
-            "employee_profile_image"
-    )
+            "employee_profile_image",
+        ),
     )
 
     id : Mapped[uuid.UUID] = mapped_column(

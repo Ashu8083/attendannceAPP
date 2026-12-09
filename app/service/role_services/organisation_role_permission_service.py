@@ -1,15 +1,20 @@
 from typing import List
 from uuid import UUID
 
-from fastapi import HTTPException, status
-
+from app.exceptions.custom_exception import (
+    PermissionAlreadyExist,
+    PermissionNotFound,
+    RoleAlreadyExist,
+    RoleNotFound,
+)
+from app.exceptions.exception import AppException
 from app.models.organisation_role import OrganisationRoles
 from app.models.organisation_role_permission import OrganisationLevelRolePermissions
 from app.models.permission_model import Permission
 from app.repo.RolePermissionRepo.organisation_role_permission import (
     OrganisationLevelRolePermissionsRepo,
 )
-from app.schemas.role_schema import CreateRoleSchema
+from app.schemas.role_schema import CreateRoleSchema, ListOFPermissions
 
 
 class OrganisationRolePermissionService:
@@ -26,7 +31,7 @@ class OrganisationRolePermissionService:
             organisation_id=organisation_id,
         )
         if existing_role:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT)
+            raise RoleAlreadyExist()
 
         role_model = OrganisationRoles(
             organisation_id=organisation_id,
@@ -41,15 +46,16 @@ class OrganisationRolePermissionService:
             organisation_id=organisation_id,
         )
         if not role:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+            raise RoleNotFound(role_name=role_name)
         return role
 
     async def get_all_roles(self, organisation_id: UUID) -> List[OrganisationRoles]:
         all_roles = await self.repo.get_all_role(organisation_id=organisation_id)
         if not all_roles:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No roles found please create one first",
+            raise AppException(
+                message="No roles found please create one first",
+                status_code=404,
+                error_code="ROLE_NOT_FOUND",
             )
         return all_roles
 
@@ -63,17 +69,49 @@ class OrganisationRolePermissionService:
             organisation_id=organisation_id,
         )
         if not role_id:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No roles found please create one first",
-            )
+            raise RoleNotFound(role_name=role_name)
         return await self.repo.get_role_permission(role_id)
 
     async def get_all_permission_organisation(self) -> List[Permission]:
         permissions = await self.repo.get_all_permission_organisation()
         if not permissions:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+            raise AppException(
+                message="No assignable organisation permissions found",
+                status_code=404,
+                error_code="PERMISSION_NOT_FOUND",
+            )
         return permissions
+
+    async def assign_permissions(
+        self,
+        organisation_id: UUID,
+        role_name: str,
+        permissions: ListOFPermissions,
+    ) -> List[str]:
+        role_id = await self.repo.get_role(
+            role_name=role_name,
+            organisation_id=organisation_id,
+        )
+        if not role_id:
+            raise RoleNotFound(role_name=role_name)
+
+        mappings: List[OrganisationLevelRolePermissions] = []
+        for perm_data in permissions.permissions:
+            permission = await self.repo.get_permission_by_name(
+                permission_name=perm_data.name,
+                organisation_only=True,
+            )
+            if not permission:
+                raise PermissionNotFound(perm_data.name)
+            mappings.append(
+                OrganisationLevelRolePermissions(
+                    organisation_role_id=role_id,
+                    permission_id=permission.id,
+                )
+            )
+
+        await self.repo.create_role_permissions_bulk(mappings)
+        return await self.repo.get_role_permission(role_id)
 
     async def create_role_permision(self, organisation_role_id: UUID, permission_id: UUID):
         existing = await self.repo.get_role_permission_mapping(
@@ -81,7 +119,7 @@ class OrganisationRolePermissionService:
             permission_id=permission_id,
         )
         if existing:
-            raise ValueError("role permission already exists")
+            raise PermissionAlreadyExist()
 
         mapping = OrganisationLevelRolePermissions(
             organisation_role_id=organisation_role_id,
@@ -92,5 +130,5 @@ class OrganisationRolePermissionService:
     async def default_role_permission(self, organisation_id: UUID):
         admin_permission = await self.repo.get_all_role(organisation_id=organisation_id)
         if not admin_permission:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+            raise RoleNotFound()
         return admin_permission

@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Request
 
 from app.auth.permission_check import PermissionChecker
 from app.core.logging_config import logger
+from app.core.response_helper import CommonJSONResponse
 from app.dependancy.service_dependancy import get_attendance_service
 from app.helperFunction.date_parser import parse_date_query
 from app.schemas.attendance_schema import AttendanceResponse, AttendanceUpdate
@@ -26,15 +27,22 @@ async def update_attendance(
         organisation_id=request.state.auth.organisation_id,
         attendance_update_schema=attendance_update_schema,
     )
-    if attendance_update:
-        logger.info(
-            f"attendance updated by {request.state.auth.user_id} from {request.state.auth.organisation_id} organisation for {attendance_update_schema.model_dump()}"
-        )
+    logger.info(
+        "attendance updated by %s from %s organisation for %s",
+        request.state.auth.user_id,
+        request.state.auth.organisation_id,
+        attendance_update_schema.model_dump(),
+    )
     return attendance_update
 
 
 @attendance_manager.get(
+    "/absent-list",
+    dependencies=[Depends(PermissionChecker("attendance.view", "ORGANISATION"))],
+)
+@attendance_manager.get(
     "/abesent-list",
+    deprecated=True,
     dependencies=[Depends(PermissionChecker("attendance.view", "ORGANISATION"))],
 )
 async def absent_list(
@@ -68,8 +76,20 @@ async def mark_absent(
 
 @attendance_manager.delete(
     "/delete-attendance",
-    response_model=AttendanceResponse,
     dependencies=[Depends(PermissionChecker("attendance.update", "ORGANISATION"))],
 )
-async def delete_attendance():
-    return None
+async def delete_attendance(
+    employee_code: str,
+    request: Request,
+    attendance_date: date = Depends(parse_date_query),
+    attendance_service: AttendanceService = Depends(get_attendance_service),
+):
+    await attendance_service.delete_employee_attendance(
+        organisation_id=request.state.auth.organisation_id,
+        employee_code=employee_code,
+        attendance_date=attendance_date,
+    )
+    return CommonJSONResponse(
+        message="Attendance deleted successfully",
+        content={"employee_code": employee_code, "date": attendance_date},
+    )

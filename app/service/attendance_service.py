@@ -7,12 +7,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logging_config import logger
 from app.db.UnitOfWork import UnitOfWork
 from app.enums.attandance_status import AttendanceStatus, TypeAttendance
+from app.enums.employee_status import EmployeeStatus
 from app.enums.work_mode import WorkMode
 from app.exceptions.custom_exception import (
     AttendanceNotFound,
     EmployeeNotFound,
     EmployeeNotInOfficePremises,
     FaceDoseNotMatch,
+    FaceNotFound,
+    InvalidLocationCoordinates,
+    NotPunchIn,
+    OfficeLocationNotConfigured,
     TodayAttendanceAlreadyTaken,
 )
 from app.face_model.face_embedding import extract_face_embedding_db
@@ -28,6 +33,7 @@ from app.schemas.attendance_schema import (
     AttendanceUpdate,
     EmployeeAttendanceByMonth,
     EmployeeAttendanceMonthResponse,
+    OfficeDistanceResponse,
 )
 from app.utils.file_storage_service import FileService
 
@@ -49,6 +55,136 @@ class AttendanceService:
         self.attendance_evidence_repo = attendance_evidence_repo
         self.employee_face_repo = employee_face_repo
 
+    @staticmethod
+    def _is_number(value) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    def _resolve_office_location(self, employee) -> dict | None:
+        branch = getattr(employee, "branch", None)
+        if (
+            branch is not None
+            and self._is_number(getattr(branch, "latitude", None))
+            and self._is_number(getattr(branch, "longitude", None))
+        ):
+            raw_radius = getattr(branch, "geofencing", None)
+            allowed_radius = raw_radius if self._is_number(raw_radius) else 100
+            raw_branch_id = getattr(branch, "id", None)
+            raw_branch_name = getattr(branch, "branch_name", None)
+            return {
+                "office_latitude": float(branch.latitude),
+                "office_longitude": float(branch.longitude),
+                "allowed_radius": allowed_radius,
+                "location_source": "branch",
+                "branch_id": raw_branch_id if isinstance(raw_branch_id, uuid.UUID) else None,
+                "branch_name": raw_branch_name if isinstance(raw_branch_name, str) else None,
+            }
+
+        organisation = getattr(employee, "organisation", None)
+        if (
+            organisation is not None
+            and self._is_number(getattr(organisation, "latitude", None))
+            and self._is_number(getattr(organisation, "longitude", None))
+        ):
+            raw_radius = getattr(organisation, "allowed_radius", None)
+            allowed_radius = raw_radius if self._is_number(raw_radius) else 100
+            return {
+                "office_latitude": float(organisation.latitude),
+                "office_longitude": float(organisation.longitude),
+                "allowed_radius": allowed_radius,
+                "location_source": "organisation",
+                "branch_id": None,
+                "branch_name": None,
+            }
+
+        return None
+
+    def _evaluate_office_distance(
+        self,
+        employee,
+        employee_latitude: float,
+        employee_longitude: float,
+        enforce_geofence: bool,
+        require_office_location: bool,
+    ) -> dict | None:
+        office = self._resolve_office_location(employee)
+        if office is None:
+            if require_office_location or enforce_geofence:
+                raise OfficeLocationNotConfigured()
+            return None
+
+        try:
+            distance = get_distance(
+                office_latitude=office["office_latitude"],
+                office_longitude=office["office_longitude"],
+                employee_latitude=employee_latitude,
+                employee_longitude=employee_longitude,
+            )
+        except ValueError as exc:
+            raise InvalidLocationCoordinates(str(exc)) from exc
+
+        distance_meters = round(float(getattr(distance, "meters", distance)), 2)
+        distance_kilometers = round(distance_meters / 1000.0, 3)
+        within_geofence = distance_meters <= office["allowed_radius"]
+
+        logger.info(
+            "Employee %s distance from %s: %sm (allowed: %sm)",
+            getattr(employee, "employee_code", employee.id),
+            office["location_source"],
+            distance_meters,
+            office["allowed_radius"],
+        )
+
+        if enforce_geofence and not within_geofence:
+            logger.info(
+                "Employee %s is not in the office premises (%sm > %sm)",
+                getattr(employee, "employee_code", employee.id),
+                distance_meters,
+                office["allowed_radius"],
+            )
+            raise EmployeeNotInOfficePremises(
+                distance_meters=distance_meters,
+                allowed_radius=office["allowed_radius"],
+            )
+
+        return {
+            "distance_meters": distance_meters,
+            "distance_kilometers": distance_kilometers,
+            "allowed_radius_meters": office["allowed_radius"],
+            "within_geofence": within_geofence,
+            "work_mode": employee.work_mode,
+            "location_source": office["location_source"],
+            "branch_id": office["branch_id"],
+            "branch_name": office["branch_name"],
+            "office_latitude": office["office_latitude"],
+            "office_longitude": office["office_longitude"],
+        }
+
+    async def get_employee_distance_from_office(
+        self,
+        employee_id: uuid.UUID,
+        organisation_id: uuid.UUID,
+        employee_latitude: float,
+        employee_longitude: float,
+    ) -> OfficeDistanceResponse:
+        """Calculate the employee's current geodesic distance from their branch or organisation office."""
+        employee = await self.employee_repo.get_employee_by_employee_id(
+            employee_id=employee_id,
+            organisation_id=organisation_id,
+        )
+        if not employee:
+            raise EmployeeNotFound()
+
+        distance_info = self._evaluate_office_distance(
+            employee=employee,
+            employee_latitude=employee_latitude,
+            employee_longitude=employee_longitude,
+            enforce_geofence=False,
+            require_office_location=True,
+        )
+        if distance_info is None:
+            raise OfficeLocationNotConfigured()
+        return OfficeDistanceResponse(**distance_info)
+
     async def punch_in_attendance(
         self,
         face_image: bytes,
@@ -64,31 +200,14 @@ class AttendanceService:
         if not employee:
             raise EmployeeNotFound()
 
-        if employee.work_mode == WorkMode.WFO:
-            branch = getattr(employee, "branch", None)
-            if (
-                branch is not None
-                and isinstance(getattr(branch, "latitude", None), (int, float))
-                and isinstance(getattr(branch, "longitude", None), (int, float))
-            ):
-                office_lat = branch.latitude
-                office_lon = branch.longitude
-                allowed_radius = branch.geofencing
-            else:
-                office_lat = employee.organisation.latitude
-                office_lon = employee.organisation.longitude
-                allowed_radius = employee.organisation.allowed_radius
-
-            distance = get_distance(
-                office_latitude=office_lat,
-                office_longitude=office_lon,
-                employee_latitude=employee_latitude,
-                employee_longitude=employee_longitude,
-            )
-            distance_meters = getattr(distance, "meters", distance)
-            if distance_meters > allowed_radius:
-                logger.info(f"Employee {employee.employee_code} is not in the office premises")
-                raise EmployeeNotInOfficePremises()
+        is_wfo = employee.work_mode == WorkMode.WFO
+        distance_info = self._evaluate_office_distance(
+            employee=employee,
+            employee_latitude=employee_latitude,
+            employee_longitude=employee_longitude,
+            enforce_geofence=is_wfo,
+            require_office_location=is_wfo,
+        )
 
         existing = await self.attendance_record_repo.get_today_punch_in(
             organisation_id=organisation_id,
@@ -98,8 +217,18 @@ class AttendanceService:
             logger.info("User Already Punched")
             raise TodayAttendanceAlreadyTaken()
 
+        existing_today = await self.attendance_record_repo.get_employee_today_attendance(
+            organisation_id=organisation_id,
+            employee_id=employee_id,
+        )
+        if isinstance(existing_today, Attendance) and existing_today.is_punchin is True:
+            raise TodayAttendanceAlreadyTaken()
+
         live_embedding = await asyncio.to_thread(extract_face_embedding_db, face_image)
         store_embedding = await self.employee_face_repo.get_embedding_by_employee_id(employee_id)
+        if not store_embedding:
+            raise FaceNotFound()
+
         threshold = 0.65
         face_similarity, _ = await asyncio.to_thread(
             arcface_match,
@@ -112,17 +241,25 @@ class AttendanceService:
             raise FaceDoseNotMatch()
 
         async with UnitOfWork(self.db):
-            attendance_model = Attendance(
-                organisation_id=organisation_id,
-                employee_id=employee_id,
-                branches=employee.organisation_branch_id,
-                work_mode=employee.work_mode,
-                attendance_date=date.today(),
-                punchin_time=captured_at.time(),
-                is_punchin=True,
-                status=AttendanceStatus.PRESENT,
-            )
-            attendance = await self.attendance_record_repo.create(attendance_model)
+            if isinstance(existing_today, Attendance):
+                existing_today.branches = employee.organisation_branch_id
+                existing_today.work_mode = employee.work_mode
+                existing_today.punchin_time = captured_at.time()
+                existing_today.is_punchin = True
+                existing_today.status = AttendanceStatus.PRESENT
+                attendance = await self.attendance_record_repo.flush_update(existing_today)
+            else:
+                attendance_model = Attendance(
+                    organisation_id=organisation_id,
+                    employee_id=employee_id,
+                    branches=employee.organisation_branch_id,
+                    work_mode=employee.work_mode,
+                    attendance_date=date.today(),
+                    punchin_time=captured_at.time(),
+                    is_punchin=True,
+                    status=AttendanceStatus.PRESENT,
+                )
+                attendance = await self.attendance_record_repo.create(attendance_model)
             storage_path = await asyncio.to_thread(
                 self.file_service.save_attendance_image,
                 organisation_id=str(organisation_id),
@@ -141,6 +278,9 @@ class AttendanceService:
             )
             await self.attendance_evidence_repo.create(evidence_model)
 
+        attendance.distance_from_office_meters = (
+            distance_info["distance_meters"] if distance_info else None
+        )
         return attendance, storage_path
 
     async def punch_out_attendance(
@@ -167,31 +307,14 @@ class AttendanceService:
             logger.info("Employee %s of Organisation %s Attendance Already Taken", employee_id, organisation_id)
             raise TodayAttendanceAlreadyTaken()
 
-        if employee.work_mode == WorkMode.WFO:
-            branch = getattr(employee, "branch", None)
-            if (
-                branch is not None
-                and isinstance(getattr(branch, "latitude", None), (int, float))
-                and isinstance(getattr(branch, "longitude", None), (int, float))
-            ):
-                office_lat = branch.latitude
-                office_lon = branch.longitude
-                allowed_radius = branch.geofencing
-            else:
-                office_lat = employee.organisation.latitude
-                office_lon = employee.organisation.longitude
-                allowed_radius = employee.organisation.allowed_radius
-
-            distance = get_distance(
-                office_latitude=office_lat,
-                office_longitude=office_lon,
-                employee_longitude=employee_longitude,
-                employee_latitude=employee_latitude,
-            )
-            distance_meters = getattr(distance, "meters", distance)
-            if distance_meters > allowed_radius:
-                logger.error("Employee %s is not in the office premises", employee_id)
-                raise EmployeeNotInOfficePremises()
+        is_wfo = employee.work_mode == WorkMode.WFO
+        distance_info = self._evaluate_office_distance(
+            employee=employee,
+            employee_latitude=employee_latitude,
+            employee_longitude=employee_longitude,
+            enforce_geofence=is_wfo,
+            require_office_location=is_wfo,
+        )
 
         attendance_record = await self.attendance_record_repo.get_employee_today_attendance(
             organisation_id=organisation_id,
@@ -199,9 +322,14 @@ class AttendanceService:
         )
         if not attendance_record:
             raise AttendanceNotFound()
+        if getattr(attendance_record, "is_punchin", True) is False:
+            raise NotPunchIn()
 
         live_embedding = await asyncio.to_thread(extract_face_embedding_db, face_image)
         store_embedding = await self.employee_face_repo.get_embedding_by_employee_id(employee_id)
+        if not store_embedding:
+            raise FaceNotFound()
+
         threshold = 0.65
         face_similarity, _ = await asyncio.to_thread(
             arcface_match,
@@ -236,6 +364,9 @@ class AttendanceService:
             )
             await self.attendance_evidence_repo.create(evidence_model)
 
+        attendance_punch_out.distance_from_office_meters = (
+            distance_info["distance_meters"] if distance_info else None
+        )
         return attendance_punch_out, storage_path
 
     async def get_today_attendance(self, organisation_id: uuid.UUID):
@@ -253,10 +384,17 @@ class AttendanceService:
             raise AttendanceNotFound()
         return attendance_record
 
-    async def get_month_attendance(self, month: int, organisation_id: uuid.UUID):
+    async def get_month_attendance(
+        self,
+        month: int,
+        organisation_id: uuid.UUID,
+        year: int | None = None,
+    ):
+        target_year = year or date.today().year
         attendance_record = await self.attendance_record_repo.get_attendance_by_month(
             month,
             organisation_id,
+            year=target_year,
         )
         if not attendance_record:
             raise AttendanceNotFound()
@@ -285,10 +423,13 @@ class AttendanceService:
             punchin_face_profile = None
             punchout_face_profile = None
             for evidence in attendance.attendance_evidence:
+                url = evidence.face_profile_url
+                if url and not url.startswith(("/", "http://", "https://")):
+                    url = f"/uploads/{url}"
                 if evidence.type == TypeAttendance.CHECKIN:
-                    punchin_face_profile = evidence.face_profile_url
+                    punchin_face_profile = url
                 elif evidence.type == TypeAttendance.CHECKOUT:
-                    punchout_face_profile = evidence.face_profile_url
+                    punchout_face_profile = url
 
             data.append(
                 EmployeeAttendanceByMonth(
@@ -339,7 +480,7 @@ class AttendanceService:
             organisation_id=organisation_id,
         )
         if not attendance_record:
-            return None
+            raise AttendanceNotFound()
 
         return await self.attendance_record_repo.update(attendance_record, attendance_update_schema)
 
@@ -352,7 +493,8 @@ class AttendanceService:
         return [
             employee.employee_code
             for employee in employees
-            if employee.id not in present_employee_ids
+            if getattr(employee, "employee_status", EmployeeStatus.ACTIVE) == EmployeeStatus.ACTIVE
+            and employee.id not in present_employee_ids
         ]
 
     async def marked_absent_employee(
@@ -374,7 +516,7 @@ class AttendanceService:
             attendance_date=attendance_date,
         )
         if existing:
-            raise ValueError("Attendance record already exists")
+            raise TodayAttendanceAlreadyTaken()
 
         absent_record = Attendance(
             organisation_id=organisation_id,
@@ -389,6 +531,29 @@ class AttendanceService:
             status=AttendanceStatus.ABSENT,
         )
         return await self.attendance_record_repo.commit_create(absent_record)
+
+    async def delete_employee_attendance(
+        self,
+        organisation_id: uuid.UUID,
+        attendance_date: date,
+        employee_code: str,
+    ) -> None:
+        employee_id = await self.employee_repo.get_employee_id(
+            organisation_id,
+            employee_code=employee_code,
+        )
+        if not employee_id:
+            raise EmployeeNotFound()
+
+        attendance_record = await self.attendance_record_repo.get_employee_attendance_by_date(
+            attendance_date=attendance_date,
+            employee_id=employee_id,
+            organisation_id=organisation_id,
+        )
+        if not attendance_record:
+            raise AttendanceNotFound()
+
+        await self.attendance_record_repo.delete(attendance_record)
 
     async def get_employee_attendance_by_date(
         self,

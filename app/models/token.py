@@ -1,6 +1,7 @@
 import uuid
+from datetime import datetime
 
-from sqlalchemy import ForeignKey, String, Boolean, DateTime
+from sqlalchemy import Boolean, DateTime, ForeignKey, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -32,7 +33,7 @@ class Token(Base, TimestampMixin):
         Boolean,
         default=False
     )
-    expires_at: Mapped[DateTime] = mapped_column(DateTime)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
     device = relationship(
         "UserDeviceDetails",
         back_populates="refresh_tokens"

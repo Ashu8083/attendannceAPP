@@ -45,31 +45,31 @@ class PaySlip(Base, TimestampMixin):
         nullable=False,
     )
 
-    total_working_days: Mapped[Decimal] = mapped_column(
+    total_working_days: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
         default=0,
     )
 
-    paid_days: Mapped[Decimal] = mapped_column(
+    paid_days: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
         default=0,
     )
 
-    lop_days: Mapped[Decimal] = mapped_column(
+    lop_days: Mapped[int] = mapped_column(
        Integer,
         nullable=False,
         default=0,
     )
 
-    gross_salary: Mapped[Decimal] = mapped_column(
+    gross_salary: Mapped[float] = mapped_column(
         Double,
         nullable=False,
         default=0,
     )
 
-    total_earnings: Mapped[Decimal] = mapped_column(
+    total_earnings: Mapped[float] = mapped_column(
         Double,
         nullable=False,
         default=0,
@@ -81,7 +81,7 @@ class PaySlip(Base, TimestampMixin):
         default=0,
     )
 
-    net_salary: Mapped[Decimal] = mapped_column(
+    net_salary: Mapped[float] = mapped_column(
        Double,
         nullable=False,
         default=0,

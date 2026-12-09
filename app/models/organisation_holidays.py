@@ -18,7 +18,7 @@ class Holidays(Base,TimestampMixin):
     )
     organisation_calender_id : Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("organisation_calendar.id"),
+        ForeignKey("organisation_calendar.id", ondelete="CASCADE"),
     )
     holidays_date: Mapped[date] = mapped_column(
         Date,
@@ -30,10 +30,10 @@ class Holidays(Base,TimestampMixin):
     description: Mapped[str] = mapped_column(
         String(225),
     )
-    type_of_holiday: Mapped[PyEnum] = mapped_column(
+    type_of_holiday: Mapped[HolidayType] = mapped_column(
        Enum(HolidayType),
     )
-    status: Mapped[PyEnum] = mapped_column(
+    status: Mapped[HolidayStatus] = mapped_column(
         Enum(HolidayStatus),
     )
 

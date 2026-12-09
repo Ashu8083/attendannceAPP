@@ -19,7 +19,22 @@ class AttendanceResponse(BaseModel):
     punchin_time: time | None
     punchout_time: time | None
     face_profile  : str | None
+    distance_meters: float | None = None
+    distance_kilometers: float | None = None
     model_config = ConfigDict(from_attributes=True)
+
+
+class OfficeDistanceResponse(BaseModel):
+    distance_meters: float
+    distance_kilometers: float
+    allowed_radius_meters: int | float
+    within_geofence: bool
+    work_mode: WorkMode
+    location_source: str
+    branch_id: uuid.UUID | None = None
+    branch_name: str | None = None
+    office_latitude: float
+    office_longitude: float
 
 class EmployeeAttendanceByMonth(BaseModel):
 

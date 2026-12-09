@@ -1,30 +1,21 @@
-from fastapi import Request,HTTPException,status
-from app.core.logging_config import logger
-from app.enums.employee_status import EmployeeStatus
+from fastapi import Request
+
+from app.exceptions.custom_exception import PermissionDenied, TokenInValid
 
 
 class PermissionChecker:
-
-    def __init__(self,permission : str , account_scope : str ):
+    def __init__(self, permission: str, account_scope: str):
         self.permission = permission
         self.account_scope = account_scope
 
-    def __call__(self,request: Request):
+    async def __call__(self, request: Request):
+        auth = getattr(request.state, "auth", None)
+        if auth is None:
+            raise TokenInValid()
 
-        permissions = []
-        try:
-            permissions = request.state.auth.permissions
-            account_scope = request.state.auth.account_scope
-        except Exception as e:
-            logger.error(f"error occure while fetching permission in auth {e}")
-            raise
+        if getattr(auth, "system_role", None) != self.account_scope:
+            raise PermissionDenied()
 
-        finally:
-            if self.permission not in permissions:
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                                    detail="Permission denied",)
-            if self.account_scope == account_scope:
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                                    detail="Permission denied",)
-
-
+        permissions = getattr(auth, "permissions", set()) or set()
+        if "*" not in permissions and self.permission not in permissions:
+            raise PermissionDenied()

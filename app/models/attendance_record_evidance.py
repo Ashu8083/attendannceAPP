@@ -26,7 +26,7 @@ class AttendanceEvidence(Base,TimestampMixin):
         Float,
         nullable=True,
     )
-    type : Mapped[uuid.UUID] = mapped_column(
+    type : Mapped[TypeAttendance | None] = mapped_column(
         Enum(TypeAttendance),
         nullable=True,
     )

@@ -237,12 +237,15 @@ class AttendanceRepo:
         self,
         month: int,
         organisation_id: UUID,
+        year: int | None = None,
     ) -> List[Attendance]:
         try:
             stmt = select(Attendance).where(
                 Attendance.organisation_id == organisation_id,
                 extract("month", Attendance.attendance_date) == month,
             )
+            if year is not None:
+                stmt = stmt.where(extract("year", Attendance.attendance_date) == year)
             result = await self.db.execute(stmt)
             return list(result.scalars().all())
         except AppException:

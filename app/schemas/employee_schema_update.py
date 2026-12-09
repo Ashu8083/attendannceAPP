@@ -1,53 +1,64 @@
+from datetime import date
 import uuid
-from datetime import datetime,date
 
-from pydantic import BaseModel
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from app.enums.employee_status import EmployeeStatus
 
 
 class EmployeeCreate(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
 
     full_name: str
-    email :str
+    email: str
 
-    department_id : int
-    team_id : uuid.UUID
-    organization_branch_id : uuid.UUID
-    role_id : uuid.UUID
+    department_id: int
+    team_id: uuid.UUID
+    organisation_branch_id: uuid.UUID = Field(
+        validation_alias=AliasChoices("organisation_branch_id", "organization_branch_id")
+    )
+    role_id: uuid.UUID
 
-    supervisor :uuid.UUID
-    employee_status : EmployeeStatus
+    supervisor: uuid.UUID
+    employee_status: EmployeeStatus
 
-    shift_id : uuid.UUID
-    join_date : date
+    shift_id: int
+    join_date: date
 
 
 class EmployeeUpdate(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
 
-    full_name: str |None = None
-    email :str |None = None
+    full_name: str | None = None
+    email: str | None = None
 
-    department_id: int |None = None
-    team_id: uuid.UUID |None = None
-    organization_branch_id: uuid.UUID |None = None
+    department_id: int | None = None
+    team_id: uuid.UUID | None = None
+    organisation_branch_id: uuid.UUID | None = Field(
+        default=None,
+        validation_alias=AliasChoices("organisation_branch_id", "organization_branch_id"),
+    )
 
-    supervisor: uuid.UUID |None = None
-    employee_status: EmployeeStatus |None = None
+    supervisor: uuid.UUID | None = None
+    employee_status: EmployeeStatus | None = None
 
-    shift_id: uuid.UUID |None = None
-    join_date: date |None = None
+    shift_id: int | None = None
+    join_date: date | None = None
 
 
-class EmployeeSearchFilter (BaseModel):
+class EmployeeSearchFilter(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
 
-    full_name: str |None = None
-    email : str |None = None
-    department_id : int |None = None
-    team_id : uuid.UUID |None = None
-    organization_branch_id : uuid.UUID |None = None
-    supervisor : uuid.UUID |None = None
-    employee_code : str |None = None
+    full_name: str | None = None
+    email: str | None = None
+    department_id: int | None = None
+    team_id: uuid.UUID | None = None
+    organisation_branch_id: uuid.UUID | None = Field(
+        default=None,
+        validation_alias=AliasChoices("organisation_branch_id", "organization_branch_id"),
+    )
+    supervisor: uuid.UUID | None = None
+    employee_code: str | None = None
 
 
 

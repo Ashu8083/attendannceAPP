@@ -62,8 +62,9 @@ class Attendance(Base,TimestampMixin):
         Boolean ,
         default= False
     )
-    punchin_time : Mapped[time] = mapped_column(
+    punchin_time : Mapped[time | None] = mapped_column(
         Time,
+        nullable=True,
     )
     is_punchout :Mapped[bool] = mapped_column(
         Boolean,

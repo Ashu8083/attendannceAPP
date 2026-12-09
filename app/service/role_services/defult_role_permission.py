@@ -2,6 +2,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging_config import logger
+from app.enums.permission_scop import PermissionScopEnumUpdate
 from app.exceptions.sql_exception import DatabaseInternalError
 from app.models.organisation_role import OrganisationRoles
 from app.models.organisation_role_permission import OrganisationLevelRolePermissions
@@ -19,31 +20,32 @@ class DefaultRolePermissionService:
     DEFAULT_ROLE_PERMISSIONS = {
         "Admin": ["*"],
         "HR": [
-            "employee:create",
-            "employee:view",
-            "employee:update",
-            "department:create",
-            "department:view",
-            "department:update",
-            "leave:view",
-            "leave:approve",
-            "leave:reject",
-            "shift:view",
-            "attendance:view",
+            "employee.create",
+            "employee.view",
+            "employee.update",
+            "department",
+            "department.create",
+            "department.view",
+            "department.update",
+            "leave.view",
+            "leave.approve",
+            "leave.reject",
+            "shift.manage",
+            "branch.manage",
+            "attendance.view",
+            "attendance.update",
         ],
         "Manager": [
-            "employee:view",
-            "leave:view",
-            "leave:approve",
-            "attendance:view",
-            "shift:view",
+            "employee.view",
+            "leave.view",
+            "leave.approve",
+            "leave.reject",
+            "attendance.view",
         ],
         "Employee": [
-            "attendance:checkin",
-            "attendance:checkout",
-            "leave:apply",
-            "leave:view",
-            "employee:view",
+            "attendance.punch",
+            "leave.self.request",
+            "leave.request.view",
         ],
     }
 
@@ -51,7 +53,7 @@ class DefaultRolePermissionService:
         self.db = db
 
     async def create_default_roles(self, organisation_id):
-        """Creates default organisation roles and assigns permissions asynchronously."""
+        """Creates default organisation roles and assigns organisation-scoped permissions."""
         created_roles = []
         try:
             for role_data in self.DEFAULT_ROLES:
@@ -69,10 +71,17 @@ class DefaultRolePermissionService:
             for role in created_roles:
                 permission_names = self.DEFAULT_ROLE_PERMISSIONS.get(role.role_name, [])
                 if "*" in permission_names:
-                    res = await self.db.execute(select(Permission))
+                    res = await self.db.execute(
+                        select(Permission).where(
+                            Permission.scope == PermissionScopEnumUpdate.ORGANIZATION
+                        )
+                    )
                 else:
                     res = await self.db.execute(
-                        select(Permission).where(Permission.name.in_(permission_names))
+                        select(Permission).where(
+                            Permission.scope == PermissionScopEnumUpdate.ORGANIZATION,
+                            Permission.name.in_(permission_names),
+                        )
                     )
                 permissions = res.scalars().all()
 

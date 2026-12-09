@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Security
 from fastapi.security import HTTPBearer
 from pydantic import EmailStr
 
+from app.auth.permission_check import PermissionChecker
 from app.dependancy.service_dependancy import get_employee_service
 from app.schemas.employee_schema import CreateEmployeeDetails
 from app.service.employee_services import EmployeeService
@@ -10,7 +11,10 @@ damage_router = APIRouter(prefix="/damage_controll", tags=["DamageController"])
 bearer_scheme = HTTPBearer()
 
 
-@damage_router.post("/add-exiting-employee")
+@damage_router.post(
+    "/add-exiting-employee",
+    dependencies=[Depends(PermissionChecker("admin.manager", "SYSTEM"))],
+)
 async def add_employee_to_organisation(
     organisation_code: str,
     user_email: EmailStr,
@@ -25,7 +29,10 @@ async def add_employee_to_organisation(
     )
 
 
-@damage_router.post("/generate-employee-code")
+@damage_router.post(
+    "/generate-employee-code",
+    dependencies=[Depends(PermissionChecker("admin.manager", "SYSTEM"))],
+)
 async def generate_employee_code(
     organisation_code: str,
     credentials=Security(bearer_scheme),

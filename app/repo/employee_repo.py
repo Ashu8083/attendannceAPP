@@ -32,15 +32,16 @@ class EmployeeRepo:
 
     async def generate_employee_code(self, organisation_id: UUID) -> str:
         try:
-            stmt = select(func.max(Employee.employee_code)).where(
+            stmt = select(Employee.employee_code).where(
                 Employee.organisation_id == organisation_id
             )
             result = await self.db.execute(stmt)
-            last_code = result.scalar_one_or_none()
-            if last_code is None:
-                return "EMP001"
-            number = int(last_code[3:]) + 1
-            return f"EMP{number:03d}"
+            codes = result.scalars().all()
+            max_num = 0
+            for code in codes:
+                if code and code.startswith("EMP") and code[3:].isdigit():
+                    max_num = max(max_num, int(code[3:]))
+            return f"EMP{max_num + 1:03d}"
         except AppException:
             raise
         except Exception as exc:
@@ -288,7 +289,11 @@ class EmployeeRepo:
             logger.exception("Internal repository error in EmployeeRepo.get_employee_by_employee_code: %s", exc)
             raise DatabaseInternalError() from exc
 
-    async def get_employee_by_name(self, employee_name: str) -> List[Employee]:
+    async def get_employee_by_name(
+        self,
+        employee_name: str,
+        organisation_id: UUID | None = None,
+    ) -> List[Employee]:
         try:
             stmt = (
                 select(Employee)
@@ -296,6 +301,8 @@ class EmployeeRepo:
                 .join(Employee.employee_details)
                 .where(EmployeeDetails.full_name.ilike(f"%{employee_name}%"))
             )
+            if organisation_id is not None:
+                stmt = stmt.where(Employee.organisation_id == organisation_id)
             result = await self.db.execute(stmt)
             return list(result.scalars().all())
         except AppException:
@@ -396,6 +403,15 @@ class EmployeeRepo:
 
     async def assign_employee_role(self, employee_role: EmployeeRoles) -> EmployeeRoles:
         try:
+            existing_stmt = select(EmployeeRoles).where(
+                EmployeeRoles.employee_id == employee_role.employee_id,
+                EmployeeRoles.organisation_roles_id == employee_role.organisation_roles_id,
+            )
+            existing_result = await self.db.execute(existing_stmt)
+            existing = existing_result.scalars().first()
+            if existing is not None:
+                return existing
+
             self.db.add(employee_role)
             await self.db.commit()
             await self.db.refresh(employee_role)
@@ -417,4 +433,28 @@ class EmployeeRepo:
         except Exception as exc:
             await self.db.rollback()
             logger.exception("Internal repository error in EmployeeRepo.remove_employee_roles: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def remove_specific_employee_roles(
+        self,
+        employee_id: UUID,
+        role_ids: List[UUID],
+    ) -> None:
+        if not role_ids:
+            return
+        try:
+            stmt = delete(EmployeeRoles).where(
+                EmployeeRoles.employee_id == employee_id,
+                EmployeeRoles.organisation_roles_id.in_(role_ids),
+            )
+            await self.db.execute(stmt)
+            await self.db.commit()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in EmployeeRepo.remove_specific_employee_roles: %s",
+                exc,
+            )
             raise DatabaseInternalError() from exc

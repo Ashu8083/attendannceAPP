@@ -20,6 +20,7 @@ class SalaryComponent(Base, TimestampMixin):
         UniqueConstraint(
             "employee_id",
             "employee_structure_id",
+            "component_name",
             name="uq_employee_salary_component",
         ),
     )

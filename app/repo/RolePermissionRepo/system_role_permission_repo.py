@@ -91,9 +91,15 @@ class SystemRoleRepo:
             logger.exception("Internal repository error in SystemRoleRepo.delete_role: %s", exc)
             raise DatabaseInternalError() from exc
 
-    async def get_permission(self, permission_name: str) -> Permission | None:
+    async def get_permission(
+        self,
+        permission_name: str,
+        system_only: bool = False,
+    ) -> Permission | None:
         try:
             stmt = select(Permission).where(Permission.name == permission_name)
+            if system_only:
+                stmt = stmt.where(Permission.scope == PermissionScopEnumUpdate.SYSTEM)
             result = await self.db.execute(stmt)
             return result.scalars().first()
         except AppException:
@@ -163,6 +169,50 @@ class SystemRoleRepo:
             await self.db.rollback()
             logger.exception(
                 "Internal repository error in SystemRoleRepo.get_role_permissions: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def get_user_role(
+        self,
+        user_id: UUID,
+        system_roles_id: UUID,
+    ) -> UserRole | None:
+        try:
+            stmt = select(UserRole).where(
+                UserRole.user_id == user_id,
+                UserRole.system_roles_id == system_roles_id,
+            )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in SystemRoleRepo.get_user_role: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def assign_user_role(self, user_role: UserRole) -> UserRole:
+        try:
+            existing = await self.get_user_role(
+                user_id=user_role.user_id,
+                system_roles_id=user_role.system_roles_id,
+            )
+            if existing is not None:
+                return existing
+            self.db.add(user_role)
+            await self.db.commit()
+            await self.db.refresh(user_role)
+            return user_role
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in SystemRoleRepo.assign_user_role: %s",
                 exc,
             )
             raise DatabaseInternalError() from exc

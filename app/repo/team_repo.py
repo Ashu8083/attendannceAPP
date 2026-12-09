@@ -1,7 +1,7 @@
 from typing import List
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging_config import logger
@@ -44,9 +44,18 @@ class TeamRepo:
             logger.exception("Internal repository error in TeamRepo.update: %s", exc)
             raise DatabaseInternalError() from exc
 
-    async def get_team_by_id(self, team_id: UUID) -> Team | None:
+    async def get_team_by_id(
+        self,
+        team_id: UUID,
+        organisation_id: UUID | None = None,
+    ) -> Team | None:
         try:
             stmt = select(Team).where(Team.id == team_id)
+            if organisation_id is not None:
+                stmt = stmt.join(
+                    DepartmentModel,
+                    Team.department_id == DepartmentModel.id,
+                ).where(DepartmentModel.organisation_id == organisation_id)
             result = await self.db.execute(stmt)
             return result.scalars().first()
         except AppException:
@@ -70,7 +79,12 @@ class TeamRepo:
             )
 
             if branch_id is not None:
-                stmt = stmt.where(DepartmentModel.branch_id == branch_id)
+                stmt = stmt.where(
+                    or_(
+                        Team.branch_id == branch_id,
+                        DepartmentModel.branch_id == branch_id,
+                    )
+                )
 
             if team.department_id:
                 stmt = stmt.where(Team.department_id == team.department_id)
@@ -92,6 +106,28 @@ class TeamRepo:
             await self.db.rollback()
             logger.exception(
                 "Internal repository error in TeamRepo.search_team_by_filter: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
+    async def department_belongs_to_organisation(
+        self,
+        department_id: int,
+        organisation_id: UUID,
+    ) -> bool:
+        try:
+            stmt = select(DepartmentModel.id).where(
+                DepartmentModel.id == department_id,
+                DepartmentModel.organisation_id == organisation_id,
+            )
+            result = await self.db.execute(stmt)
+            return result.scalar_one_or_none() is not None
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in TeamRepo.department_belongs_to_organisation: %s",
                 exc,
             )
             raise DatabaseInternalError() from exc

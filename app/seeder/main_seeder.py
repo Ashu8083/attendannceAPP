@@ -513,9 +513,8 @@ def seed_database(db: Session, sys_admin_email: str):
             user_id=org_admin_user.id,
             organisation_id=org.id,
             employee_code="EMP001",
-            department="Management",
             designation="Organisation Administrator",
-            organisation_branch=branch.id,
+            organisation_branch_id=branch.id,
             employee_status=EmployeeStatus.ACTIVE,
             shift_id=shift.id,
             join_date=date(2026, 1, 1),
@@ -565,6 +564,10 @@ def seed_database(db: Session, sys_admin_email: str):
         print(f"  + Added Department: {dept.name}")
     else:
         print(f"  . Found Department: {dept.name}")
+
+    if employee.department_id is None:
+        employee.department_id = dept.id
+        db.add(employee)
 
     team = db.query(Team).filter(
         Team.department_id == dept.id,
@@ -815,7 +818,7 @@ if __name__ == "__main__":
     )
 
     args = parser.parse_args()
-    admin_email = get_admin_email_from_user(args.email)
+    admin_email = get_admin_email_from_user(args.email_service)
 
     db_session = SessionLocal()
     try:

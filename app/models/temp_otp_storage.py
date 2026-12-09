@@ -15,8 +15,8 @@ class TempOtpStorage(Base,TimestampMixin):
         primary_key = True,
         default=uuid.uuid4
     )
-    otp = Column(String )
-    date : Mapped[datetime] = Column(DateTime,nullable = False)
+    otp: Mapped[str | None] = mapped_column(String, nullable=True)
+    date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     expire_time : Mapped[time] = mapped_column(
         Time,
     )

@@ -21,7 +21,11 @@ system_role_router = APIRouter(
 )
 
 
-@system_role_router.post("/create-role", response_model=SystemRoles)
+@system_role_router.post(
+    "/create-role",
+    response_model=SystemRoles,
+    dependencies=[Depends(PermissionChecker("system_role.create", "SYSTEM"))],
+)
 async def create_role(
     data: CreateRoleSchema,
     service: SystemRoleService = Depends(get_role_system_role_service),
@@ -29,7 +33,11 @@ async def create_role(
     return await service.create_role(data)
 
 
-@system_role_router.get("", response_model=List[SystemRoles])
+@system_role_router.get(
+    "",
+    response_model=List[SystemRoles],
+    dependencies=[Depends(PermissionChecker("system_role.view", "SYSTEM"))],
+)
 async def get_all_roles(
     service: SystemRoleService = Depends(get_role_system_role_service),
 ):
@@ -60,7 +68,10 @@ async def delete_role(
     return {"message": "Role deleted successfully"}
 
 
-@system_role_router.post("/{role_name}/permissions")
+@system_role_router.post(
+    "/{role_name}/permissions",
+    dependencies=[Depends(PermissionChecker("system_role.permission.assign", "SYSTEM"))],
+)
 async def assign_permissions(
     role_name: str,
     permissions: ListOFPermissions,
@@ -96,10 +107,18 @@ async def get_all_system_permissions(
     return await service.get_all_system_permissions()
 
 
-@system_role_router.post("/assign-role-system-level")
+@system_role_router.post(
+    "/assign-role-system-level",
+    dependencies=[Depends(PermissionChecker("system_role.permission.assign", "SYSTEM"))],
+)
 async def assign_role_employee(
     user_email: str,
     user_role: str,
+    permission_list: ListOFPermissions | None = None,
     system_service: SystemRoleService = Depends(get_role_system_role_service),
 ):
-    return None
+    return await system_service.assign_sytem_role_permission(
+        user_email=user_email,
+        user_role=user_role,
+        permission_list=permission_list,
+    )

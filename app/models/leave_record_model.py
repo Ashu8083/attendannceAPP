@@ -42,11 +42,13 @@ class LeaveRequest(Base,TimestampMixin):
     reason : Mapped[str] = mapped_column(
         String(300)
     )
-    approved_by :Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("user.id")
+    approved_by :Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("user.id"),
+        nullable=True,
     )
-    approved_at : Mapped[datetime] = mapped_column(
-        DateTime
+    approved_at : Mapped[datetime | None] = mapped_column(
+        DateTime,
+        nullable=True,
     )
     is_paid: Mapped[bool] = mapped_column(
         Boolean,

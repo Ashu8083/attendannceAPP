@@ -12,8 +12,14 @@ class UnitOfWork:
         if exc_type:
             logger.error("Transaction rolled back in __exit__: %s", exc_val)
             self.db.rollback()
-        else:
+            return False
+
+        try:
             self.db.commit()
+        except Exception as exc:
+            logger.exception("Commit failed in __exit__, rolling back: %s", exc)
+            self.db.rollback()
+            raise
 
     async def __aenter__(self):
         return self
@@ -22,5 +28,11 @@ class UnitOfWork:
         if exc_type:
             logger.error("Transaction rolled back in __aexit__: %s", exc_val)
             await self.db.rollback()
-        else:
+            return False
+
+        try:
             await self.db.commit()
+        except Exception as exc:
+            logger.exception("Commit failed in __aexit__, rolling back: %s", exc)
+            await self.db.rollback()
+            raise

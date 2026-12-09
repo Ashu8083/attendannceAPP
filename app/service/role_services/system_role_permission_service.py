@@ -7,8 +7,10 @@ from app.exceptions.custom_exception import (
     RoleNotFound,
     UserNotFound,
 )
+from app.exceptions.exception import AppException
 from app.models.system_role_permission import SystemRolePermissions
 from app.models.system_roles import SystemRoles
+from app.models.user_role import UserRole
 from app.repo.RolePermissionRepo.system_role_permission_repo import SystemRoleRepo
 from app.repo.user_repo import UserRepo
 from app.schemas.role_schema import CreateRoleSchema, ListOFPermissions
@@ -57,7 +59,10 @@ class SystemRoleService:
 
         role_permissions = []
         for permission_data in permissions.permissions:
-            permission = await self.repo.get_permission(permission_data.name)
+            permission = await self.repo.get_permission(
+                permission_data.name,
+                system_only=True,
+            )
             if not permission:
                 raise PermissionNotFound(permission_data.name)
 
@@ -80,7 +85,12 @@ class SystemRoleService:
     async def get_all_system_permissions(self) -> List[Any]:
         return await self.repo.get_all_system_permissions()
 
-    async def assign_sytem_role_permission(self, user_email: str, user_role: str, permission_list):
+    async def assign_sytem_role_permission(
+        self,
+        user_email: str,
+        user_role: str,
+        permission_list: ListOFPermissions | None = None,
+    ):
         role = await self.repo.get_role(user_role)
         if not role:
             raise RoleNotFound(role_name=user_role)
@@ -88,4 +98,22 @@ class SystemRoleService:
         if not user:
             raise UserNotFound(user_email)
         if user.account_type == AccountType.ORGANISATION:
-            raise ValueError("User has no access to System")
+            raise AppException(
+                message="User has no access to System",
+                status_code=403,
+                error_code="FORBIDDEN",
+            )
+
+        if permission_list and permission_list.permissions:
+            await self.create_role_permissions(
+                role_name=user_role,
+                permissions=permission_list,
+            )
+
+        user_role_mapping = await self.repo.assign_user_role(
+            UserRole(
+                user_id=user.id,
+                system_roles_id=role.id,
+            )
+        )
+        return user_role_mapping

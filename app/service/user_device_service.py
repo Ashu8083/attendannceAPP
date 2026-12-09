@@ -3,6 +3,7 @@ from uuid import UUID
 
 from app.core.logging_config import logger
 from app.enums.token_schema import TokenSchema
+from app.exceptions.custom_exception import TokenInValid
 from app.models.token import Token
 from app.models.userdevice_details import UserDeviceDetails
 from app.repo.token_repo import TokenRepo
@@ -21,20 +22,31 @@ class UserDeviceAndTokenService:
         create_user_device: UserDeviceCreate,
         token_schema: TokenSchema,
     ):
-        user_device = await self.user_device_repo.get_user_active_device(
+        user_device = await self.user_device_repo.get_by_user_and_device_id(
             user_id=user_id,
             device_unique_id=create_user_device.device_unique_id,
         )
 
         if user_device:
             user_device.last_login = datetime.now()
+            user_device.logout_time = None
+            user_device.is_login = True
+            user_device.device_type = (
+                create_user_device.device_type.value
+                if hasattr(create_user_device.device_type, "value")
+                else create_user_device.device_type
+            )
             user_device.firebase_fcm_token = create_user_device.firebaseFCM_token
             await self.user_device_repo.flush_update(user_device)
         else:
             device_model = UserDeviceDetails(
                 user_id=user_id,
                 device_unique_id=create_user_device.device_unique_id,
-                device_type=create_user_device.device_type,
+                device_type=(
+                    create_user_device.device_type.value
+                    if hasattr(create_user_device.device_type, "value")
+                    else create_user_device.device_type
+                ),
                 firebase_fcm_token=create_user_device.firebaseFCM_token,
                 last_login=datetime.now(),
                 is_login=True,
@@ -58,13 +70,13 @@ class UserDeviceAndTokenService:
         logger.info("Created new user token for user %s", user_id)
         return user_device, created_token
 
-    async def make_logout_and_revoke_refresh_token(self, user_id: UUID, device_unique: str):
+    async def make_logout_and_revoke_refresh_token(self, user_id: UUID, device_unique: UUID | str):
         user_device = await self.user_device_repo.get_user_active_device(
             user_id=user_id,
             device_unique_id=device_unique,
         )
         if not user_device:
-            raise ValueError("Active user device not found")
+            raise TokenInValid()
 
         user_device.is_login = False
         user_device.logout_time = datetime.now()
@@ -73,10 +85,8 @@ class UserDeviceAndTokenService:
             user_id=user_id,
             device_id=user_device.id,
         )
-        if not refresh_token:
-            raise ValueError("Active refresh token not found")
-
-        refresh_token.is_revoked = True
+        if refresh_token:
+            refresh_token.is_revoked = True
         return refresh_token, user_device
 
     async def get_user_active_device(self, user_id: UUID, device_unique_id: UUID):

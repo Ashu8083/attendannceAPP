@@ -76,6 +76,31 @@ class OrganisationCalendarRepo:
             )
             raise DatabaseInternalError() from exc
 
+    async def get_calendar_by_id(
+        self,
+        calendar_id: UUID,
+        organisation_id: UUID | None = None,
+    ) -> OrganisationCalendar | None:
+        try:
+            stmt = select(OrganisationCalendar).where(
+                OrganisationCalendar.id == calendar_id
+            )
+            if organisation_id is not None:
+                stmt = stmt.where(
+                    OrganisationCalendar.organisation_id == organisation_id
+                )
+            result = await self.db.execute(stmt)
+            return result.scalars().first()
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in OrganisationCalendarRepo.get_calendar_by_id: %s",
+                exc,
+            )
+            raise DatabaseInternalError() from exc
+
     async def get_organisation_calendar_by_id(
         self,
         organisation_id: UUID,
@@ -198,9 +223,18 @@ class OrganisationCalendarRepo:
             )
             raise DatabaseInternalError() from exc
 
-    async def get_holiday_by_id(self, holiday_id: UUID) -> Holidays | None:
+    async def get_holiday_by_id(
+        self,
+        holiday_id: UUID,
+        organisation_id: UUID | None = None,
+    ) -> Holidays | None:
         try:
             stmt = select(Holidays).where(Holidays.id == holiday_id)
+            if organisation_id is not None:
+                stmt = stmt.join(
+                    OrganisationCalendar,
+                    Holidays.organisation_calender_id == OrganisationCalendar.id,
+                ).where(OrganisationCalendar.organisation_id == organisation_id)
             result = await self.db.execute(stmt)
             return result.scalars().first()
         except AppException:
@@ -216,11 +250,17 @@ class OrganisationCalendarRepo:
     async def get_work_schedule_by_id(
         self,
         work_schedule_id: UUID,
+        organisation_id: UUID | None = None,
     ) -> OrganisationWorkSchedule | None:
         try:
             stmt = select(OrganisationWorkSchedule).where(
                 OrganisationWorkSchedule.id == work_schedule_id
             )
+            if organisation_id is not None:
+                stmt = stmt.join(
+                    OrganisationCalendar,
+                    OrganisationWorkSchedule.calendar_id == OrganisationCalendar.id,
+                ).where(OrganisationCalendar.organisation_id == organisation_id)
             result = await self.db.execute(stmt)
             return result.scalars().first()
         except AppException:

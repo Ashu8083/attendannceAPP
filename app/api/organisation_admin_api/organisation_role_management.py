@@ -128,7 +128,7 @@ async def get_organisation_permissions(
 ):
     permissions = await service.get_all_permission_organisation()
     return CommonJSONResponse(
-        content=permissions,
+        content=[PermissionResponse.model_validate(perm) for perm in permissions],
         message="permissions fetched successfully",
         status_code=status.HTTP_200_OK,
     )

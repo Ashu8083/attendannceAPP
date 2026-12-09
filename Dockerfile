@@ -19,9 +19,9 @@ COPY requirements.txt .
 # Install dependencies
 RUN python -m pip install \
     --no-cache-dir \
-    --retries=10 \
-    --timeout=180 \
-    --index-url https://pypi.org/simple \
+    --retries=20 \
+    --timeout=600 \
+    --index-url https://pypi.org/simple \3
     -r requirements.txt
 
 

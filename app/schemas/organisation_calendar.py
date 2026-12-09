@@ -1,4 +1,5 @@
 from datetime import date
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -28,7 +29,7 @@ class OrganisationWorkScheduleCreate(BaseModel):
 class HolidayCreate(BaseModel):
     holidays_date: date
     name: str
-    description: str | None = None
+    description: str = ""
     type_of_holiday: HolidayType
     status: HolidayStatus
 
@@ -81,3 +82,36 @@ class HolidayQuery(BaseModel):
         ge=1,
         le=100
     )
+
+
+class OrganisationCalendarResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organisation_id: UUID
+    organisation_branch_id: UUID | None = None
+    name: str
+    finance_year_start: date
+    finance_year_end: date
+    status: str
+
+
+class HolidayResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organisation_calender_id: UUID
+    holidays_date: date
+    name: str
+    description: str
+    type_of_holiday: HolidayType
+    status: HolidayStatus
+
+
+class OrganisationWorkScheduleResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    calendar_id: UUID
+    day_of_week: str
+    is_working_day: bool

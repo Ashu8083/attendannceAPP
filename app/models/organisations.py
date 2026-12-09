@@ -49,9 +49,9 @@ class Organisation(Base,TimestampMixin):
         String(20)
     )
 
-    latitude : Mapped[float] = mapped_column(Float,
+    latitude : Mapped[float | None] = mapped_column(Float,
                                              nullable=True)
-    longitude : Mapped[Float] = mapped_column(Float,
+    longitude : Mapped[float | None] = mapped_column(Float,
                                               nullable=True)
     allowed_radius = mapped_column(Integer, default=100)
     number_of_employee : Mapped[int] = mapped_column(

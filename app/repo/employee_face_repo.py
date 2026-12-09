@@ -66,7 +66,7 @@ class EmployeeFaceRepo:
                 EmployeeFaceModel.employee_id == employee_id
             )
             result = await self.db.execute(stmt)
-            return result.scalar_one_or_none()
+            return result.scalars().first()
         except AppException:
             raise
         except Exception as exc:

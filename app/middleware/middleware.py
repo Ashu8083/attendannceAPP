@@ -12,6 +12,9 @@ class RequestMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next):
 
+        if request.url.path == "/metrics":
+            return await call_next(request)
+
         request_id = str(uuid.uuid4())
         request.state.request_id = request_id
         token_request_id = request_id_ctx.set(request_id)

@@ -1,3 +1,4 @@
+from app.exceptions.custom_exception import PermissionAlreadyExist
 from app.models.permission_model import Permission
 from app.repo.RolePermissionRepo.role_repo import RolePermissionRepo
 from app.schemas.role_schema import CreateListOfPermissions, CreatePermision
@@ -10,7 +11,7 @@ class RoleService:
     async def create_permission(self, create_permission_schema: CreatePermision) -> Permission:
         existing = await self.role_repo.get_permission_by_name(create_permission_schema.name)
         if existing:
-            raise ValueError("permission already exists")
+            raise PermissionAlreadyExist()
 
         permission_model = Permission(
             name=create_permission_schema.name,

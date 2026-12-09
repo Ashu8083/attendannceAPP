@@ -55,12 +55,11 @@ class AuthRepo:
 
     async def get_active_otp(self, user_id: UUID) -> TempOtpStorage | None:
         try:
-            current_time = datetime.now().time()
+            now = datetime.now()
             stmt = select(TempOtpStorage).where(
                 TempOtpStorage.user_id == user_id,
-                TempOtpStorage.date == date.today(),
                 TempOtpStorage.is_expired.is_(False),
-                TempOtpStorage.expire_time > current_time,
+                TempOtpStorage.date > now,
             )
             result = await self.db.execute(stmt)
             return result.scalars().first()

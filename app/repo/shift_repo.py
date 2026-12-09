@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logging_config import logger
 from app.exceptions.exception import AppException
 from app.exceptions.sql_exception import DatabaseInternalError
+from app.models.branches import Branch
 from app.models.shift_model import Shift
 
 
@@ -27,9 +28,15 @@ class ShiftRepository:
             logger.exception("Internal repository error in ShiftRepository.create: %s", exc)
             raise DatabaseInternalError() from exc
 
-    async def get_by_id(self, shift_id: int) -> Shift | None:
+    async def get_by_id(
+        self,
+        shift_id: int,
+        organisation_id: UUID | None = None,
+    ) -> Shift | None:
         try:
             stmt = select(Shift).where(Shift.id == shift_id)
+            if organisation_id is not None:
+                stmt = stmt.where(Shift.organisation_id == organisation_id)
             result = await self.db.execute(stmt)
             return result.scalars().first()
         except AppException:
@@ -37,6 +44,28 @@ class ShiftRepository:
         except Exception as exc:
             await self.db.rollback()
             logger.exception("Internal repository error in ShiftRepository.get_by_id: %s", exc)
+            raise DatabaseInternalError() from exc
+
+    async def branch_belongs_to_organisation(
+        self,
+        branch_id: UUID,
+        organisation_id: UUID,
+    ) -> bool:
+        try:
+            stmt = select(Branch.id).where(
+                Branch.id == branch_id,
+                Branch.organisation_id == organisation_id,
+            )
+            result = await self.db.execute(stmt)
+            return result.scalar_one_or_none() is not None
+        except AppException:
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(
+                "Internal repository error in ShiftRepository.branch_belongs_to_organisation: %s",
+                exc,
+            )
             raise DatabaseInternalError() from exc
 
     async def get_all(self) -> List[Shift]:

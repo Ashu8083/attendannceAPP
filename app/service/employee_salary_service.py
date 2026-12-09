@@ -2,6 +2,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.exceptions.exception import AppException
 from app.models.employee_salary_stucture_model import EmployeeSalaryStructure
 from app.repo.EmployeeSalaryRepo import EmployeeSalaryRepo
 from app.schemas.employee_salary_structure_schema import (
@@ -23,7 +24,11 @@ class EmployeeSalaryService:
             schema.employee_id
         )
         if employee_record is not None:
-            raise Exception("Employee salary already exists")
+            raise AppException(
+                message="Employee salary structure already exists",
+                status_code=409,
+                error_code="SALARY_STRUCTURE_EXISTS",
+            )
 
         new_structure = EmployeeSalaryStructure(
             employee_id=schema.employee_id,
@@ -36,22 +41,31 @@ class EmployeeSalaryService:
         return await self.employee_salary_repo.create_employee_salary_structure(new_structure)
 
     async def update_employee_salary(self, schema: EmployeeSalaryStructureUpdate):
+        if schema.employee_id is None:
+            raise AppException(
+                message="employee_id is required",
+                status_code=400,
+                error_code="EMPLOYEE_ID_REQUIRED",
+            )
         employee_record = await self.employee_salary_repo.get_employee_salary_roll(
             schema.employee_id
         )
         if employee_record is None:
-            raise Exception("Employee salary does not exist")
+            raise AppException(
+                message="Employee salary does not exist",
+                status_code=404,
+                error_code="SALARY_STRUCTURE_NOT_FOUND",
+            )
 
         return await self.employee_salary_repo.update_payroll_roll(schema, employee_record)
 
     async def update_status(self, employee_salary_id: UUID):
-        employee_record = await self.employee_salary_repo.get_employee_salary_roll(
-            employee_salary_id
-        )
+        employee_record = await self.employee_salary_repo.get_by_id(employee_salary_id)
         if employee_record is None:
-            raise Exception("Employee salary does not exist")
+            raise AppException(
+                message="Employee salary does not exist",
+                status_code=404,
+                error_code="SALARY_STRUCTURE_NOT_FOUND",
+            )
 
-        employee_record.is_active = not employee_record.is_active
-        await self.db.commit()
-        await self.db.refresh(employee_record)
-        return employee_record
+        return await self.employee_salary_repo.toggle_status(employee_record)

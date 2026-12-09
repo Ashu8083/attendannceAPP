@@ -1,31 +1,26 @@
 
-from uuid import UUID
 import uuid
-from pgvector.sqlalchemy import Vector
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey,Index
-from sqlalchemy.dialects.postgresql import JSONB, UUID
-from sqlalchemy.orm import relationship, Mapped
-from sqlalchemy.orm import mapped_column
+from sqlalchemy import ForeignKey, Index, String
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.database import Base
 from app.db.timestamp import TimestampMixin
 
 
-class EmployeeFaceModel(Base,TimestampMixin):
+class EmployeeFaceModel(Base, TimestampMixin):
     __tablename__ = "employee_face"
     __table_args__ = (
-         Index('idx_employee_face_id',
-               'employee_id',
-               'id'),
-     )
-    id : Mapped[UUID] = mapped_column(
-        UUID(as_uuid=True),
-        primary_key=True,
-        default = uuid.uuid4
+        Index("idx_employee_face_id", "employee_id", "id"),
     )
-    employee_id  : Mapped[UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey( "employees.id"),
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("employees.id"),
     )
     embedding: Mapped[list[float]] = mapped_column(
         JSONB,

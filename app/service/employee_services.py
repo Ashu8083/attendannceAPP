@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import EmailStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging_config import logger
 from app.db.UnitOfWork import UnitOfWork
 from app.email_service.service import email_service
 from app.enums.employee_status import EmployeeStatus
@@ -19,6 +20,8 @@ from app.exceptions.custom_exception import (
     RoleNotFound,
     UserNotFound,
 )
+from app.exceptions.exception import AppException
+from app.exceptions.sql_exception import DatabaseInternalError
 from app.models import Employee, EmployeeDetails, EmployeeRoles, User
 from app.repo.RolePermissionRepo.organisation_role_permission import (
     OrganisationLevelRolePermissionsRepo,
@@ -92,6 +95,14 @@ class EmployeeService:
         employee_code = await self.employeeRepo.generate_employee_code(organisation_id=organisation_id)
 
         async with UnitOfWork(self.db):
+            if user.account_type != AccountType.SYSTEM:
+                user.account_type = AccountType.ORGANISATION
+                user.organisation_id = organisation_id
+                self.db.add(user)
+            elif user.organisation_id is None:
+                user.organisation_id = organisation_id
+                self.db.add(user)
+
             employee_model = Employee(
                 user_id=user.id,
                 organisation_id=organisation_id,
@@ -167,7 +178,10 @@ class EmployeeService:
             )
             await self.employeeRepo.create_employee_details(details_model)
 
-        await email_service.send_welcome_email(email=user.email)
+        try:
+            await email_service.send_welcome_email(email=user.email)
+        except Exception as exc:
+            logger.warning("Failed to send welcome email to %s: %s", user.email, exc)
         return employee
 
     async def create_admin_service(self, organisation_code: str, admin_schema: CreateAdminEmployee):
@@ -212,7 +226,10 @@ class EmployeeService:
             )
             admin = await self.employeeRepo.create_employee(admin_model)
 
-        await email_service.send_welcome_email(email=user.email)
+        try:
+            await email_service.send_welcome_email(email=user.email)
+        except Exception as exc:
+            logger.warning("Failed to send welcome email to %s: %s", user.email, exc)
         return admin
 
     async def create_employee_service_by_organisation_code(
@@ -278,7 +295,7 @@ class EmployeeService:
             employee_code=employee_code,
         )
         if not existing_employee or not existing_employee.employee_details:
-            raise ValueError("Employee not exist")
+            raise EmployeeNotFound()
 
         return await self.employeeRepo.update_employee_details(
             employee_details=existing_employee.employee_details,
@@ -296,7 +313,7 @@ class EmployeeService:
             employee_code=employee_code,
         )
         if not existing_employee:
-            raise ValueError("Employee not exist")
+            raise EmployeeNotFound()
 
         return await self.employeeRepo.update_employee_status(
             employee=existing_employee,
@@ -309,7 +326,7 @@ class EmployeeService:
             employee_code=employee_code,
         )
         if not existing_employee:
-            raise ValueError("Employee not found")
+            raise EmployeeNotFound()
         return existing_employee
 
     async def get_employee_by_empID_service(self, organisation_id: UUID, employee_id: UUID):
@@ -318,7 +335,7 @@ class EmployeeService:
             organisation_id=organisation_id,
         )
         if not employee:
-            raise ValueError("Employee not found")
+            raise EmployeeNotFound()
 
         details = employee.employee_details
         user = employee.user
@@ -358,6 +375,11 @@ class EmployeeService:
             role_name="ORGANISATION_ADMIN",
         )
         if not organisation_role_id:
+            organisation_role_id = await self.organisation_role_repo.get_role(
+                organisation_id=organisation_id,
+                role_name="Admin",
+            )
+        if not organisation_role_id:
             raise RoleNotFound("ORGANISATION_ADMIN")
 
         employee_role = EmployeeRoles(
@@ -376,7 +398,22 @@ class EmployeeService:
         if not employee_id:
             raise EmployeeNotFound()
 
-        await self.employeeRepo.remove_employee_roles(employee_id=employee_id)
+        admin_role_ids = []
+        for admin_role_name in ("ORGANISATION_ADMIN", "Admin"):
+            role_id = await self.organisation_role_repo.get_role(
+                organisation_id=organisation_id,
+                role_name=admin_role_name,
+            )
+            if role_id is not None:
+                admin_role_ids.append(role_id)
+
+        if not admin_role_ids:
+            raise RoleNotFound("ORGANISATION_ADMIN")
+
+        await self.employeeRepo.remove_specific_employee_roles(
+            employee_id=employee_id,
+            role_ids=admin_role_ids,
+        )
         return True
 
     async def assign_role_to_employee(
@@ -419,11 +456,21 @@ class EmployeeService:
             organisation_id=organisation,
         )
         if not employee:
-            raise ValueError("Employee not found")
+            raise EmployeeNotFound()
+        if not employee.employee_details:
+            raise AppException(
+                message="Employee details not found",
+                status_code=404,
+                error_code="EMPLOYEE_DETAILS_NOT_FOUND",
+            )
 
         extension = Path(filename).suffix.lower().lstrip(".")
         if extension not in {"jpg", "jpeg", "png", "webp"}:
-            raise ValueError("Unsupported image format")
+            raise AppException(
+                message="Unsupported image format",
+                status_code=400,
+                error_code="UNSUPPORTED_IMAGE_FORMAT",
+            )
 
         image_path = await asyncio.to_thread(
             self.fileService.save_profile_picture,
@@ -434,10 +481,15 @@ class EmployeeService:
             extension=extension,
         )
 
-        if employee.employee_details:
-            employee.employee_details.employee_profile_image = image_path
+        employee.employee_details.employee_profile_image = image_path
+        try:
             self.db.add(employee.employee_details)
             await self.db.commit()
+            await self.db.refresh(employee.employee_details)
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception("Failed to save profile image path to DB: %s", exc)
+            raise DatabaseInternalError() from exc
 
         return {
             "message": "Profile image uploaded successfully",

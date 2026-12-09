@@ -13,6 +13,7 @@ class EmployeeRoles(Base, TimestampMixin):
         UUID(as_uuid=True),
         unique=True,
         primary_key=True,
+        default=uuid.uuid4,
     )
     employee_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

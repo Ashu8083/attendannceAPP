@@ -30,6 +30,34 @@ class OrganisationAlreadyExists(AppException):
             error_code= "ORGANISATION_ALREADY_EXIST"
         )
 
+
+class BranchNotFound(AppException):
+    def __init__(self, branch_identifier: str | None = None):
+        message = (
+            f"Branch not found with {branch_identifier}"
+            if branch_identifier
+            else "Branch not found"
+        )
+        super().__init__(
+            message=message,
+            status_code=404,
+            error_code="BRANCH_NOT_FOUND",
+        )
+
+
+class BranchAlreadyExists(AppException):
+    def __init__(self, branch_name: str | None = None):
+        message = (
+            f"Branch already exists with name '{branch_name}'"
+            if branch_name
+            else "Branch already exists"
+        )
+        super().__init__(
+            message=message,
+            status_code=409,
+            error_code="BRANCH_ALREADY_EXISTS",
+        )
+
 class UserNotFound(AppException):
     def __init__(self, user_identi : str | None = None):
         message = (
@@ -87,7 +115,7 @@ class EmployeeIsInactive(AppException):
 class AttendanceNotFound(AppException):
     def __init__(self):
         super().__init__(
-            message="",
+            message="Attendance record not found",
             status_code=404,
             error_code="ATTENDANCE_NOT_FOUND",
         )
@@ -133,11 +161,43 @@ class NotPunchIn(AppException):
 #Location Error
 
 class EmployeeNotInOfficePremises(AppException):
+    def __init__(
+        self,
+        distance_meters: float | None = None,
+        allowed_radius: int | float | None = None,
+    ):
+        if distance_meters is not None and allowed_radius is not None:
+            message = (
+                f"Not in office premises: {round(distance_meters, 2)}m away from office "
+                f"(allowed radius: {allowed_radius}m)"
+            )
+        elif distance_meters is not None:
+            message = f"Not in office premises: {round(distance_meters, 2)}m away from office"
+        else:
+            message = "Not in Office Premises"
+
+        super().__init__(
+            message=message,
+            status_code=403,
+            error_code="OUT_OF_OFFICE_PREMISES",
+        )
+
+
+class OfficeLocationNotConfigured(AppException):
     def __init__(self):
         super().__init__(
-            message="Not in Office Premises",
-            status_code=401, # change 
-            error_code=""
+            message="Office location coordinates are not configured for this branch or organisation",
+            status_code=400,
+            error_code="OFFICE_LOCATION_NOT_CONFIGURED",
+        )
+
+
+class InvalidLocationCoordinates(AppException):
+    def __init__(self, detail: str = "Invalid location coordinates provided"):
+        super().__init__(
+            message=detail,
+            status_code=400,
+            error_code="INVALID_LOCATION_COORDINATES",
         )
 
 
@@ -153,14 +213,18 @@ class OtpInValid(AppException):
 class TokenInValid(AppException):
     def __init__(self):
         super().__init__(
-            message= "Invalid Token ",
-            status_code= 403
+            message="Invalid Token",
+            status_code=401,
+            error_code="TOKEN_INVALID",
         )
+
+
 class AccessTokenExpired(AppException):
     def __init__(self):
         super().__init__(
-            message= "token expired or not found",
-            status_code= 401,
+            message="Token expired or not found",
+            status_code=401,
+            error_code="ACCESS_TOKEN_EXPIRED",
         )
 class MissingToken(AppException):
     def __init__(self):
@@ -181,54 +245,55 @@ class MissingAuthorizationHeader(AppException):
 class PermissionDenied(AppException):
     def __init__(self):
         super().__init__(
-            message= "permission denied",
-            status_code= 403,
-            error_code= "Forbidden"
-
+            message="Permission denied",
+            status_code=403,
+            error_code="FORBIDDEN",
         )
+
+
 class PermissionAlreadyExist(AppException):
     def __init__(self):
         super().__init__(
-            message="Permission Aleardy Exist",
-            status_code= 409,
-            error_code="PERMISSION_NOT_FOUND"
+            message="Permission already exists",
+            status_code=409,
+            error_code="PERMISSION_ALREADY_EXISTS",
         )
+
 
 class RoleAlreadyExist(AppException):
-    def __init__():
-        super().__init__(
-            message="Role Aleardy Exist",
-            status_code= 409,
-            error_code="DUPLICATE_RECORD"
-        )
-
-class RoleNotFound(AppException):
-    def __init__(self,role_name: str | None = None):
-        if not role_name:
-            super().__init__(
-                message=f"Role Not Found",
-                status_code=404,
-                error_code="ROLE_NOT_FOUND"
-            )
-        super().__init__(
-            message=f"Role Not Found with {role_name}",
-            status_code= 404,
-            error_code="ROLE_NOT_FOUND"
-        )
-class PermissionNotFound(AppException):
-    def __init__(self,permission_name :str):
-        super().__init__(
-            message=f"Permission Not Found with {permission_name}",
-            status_code= 404,
-            error_code="DULICATE_RECORD"
-        )
-class RolePermissionNotFound():
     def __init__(self):
         super().__init__(
-            message=f"Role  Not Found with ",
-            status_code= 404,
-            error_code="ROLE_NOT_FOUND"
+            message="Role already exists",
+            status_code=409,
+            error_code="ROLE_ALREADY_EXISTS",
+        )
 
+
+class RoleNotFound(AppException):
+    def __init__(self, role_name: str | None = None):
+        message = f"Role not found with {role_name}" if role_name else "Role not found"
+        super().__init__(
+            message=message,
+            status_code=404,
+            error_code="ROLE_NOT_FOUND",
+        )
+
+
+class PermissionNotFound(AppException):
+    def __init__(self, permission_name: str):
+        super().__init__(
+            message=f"Permission not found with {permission_name}",
+            status_code=404,
+            error_code="PERMISSION_NOT_FOUND",
+        )
+
+
+class RolePermissionNotFound(AppException):
+    def __init__(self):
+        super().__init__(
+            message="Role permission not found",
+            status_code=404,
+            error_code="ROLE_PERMISSION_NOT_FOUND",
         )
 
 
@@ -251,7 +316,34 @@ class FaceNotFound(AppException):
 class FaceDoseNotMatch(AppException):
     def __init__(self):
         super().__init__(
-            message= "face not match ",
-            status_code = 404,
-            error_code = "NOT_FOUND"
+            message="Face does not match",
+            status_code=401,
+            error_code="FACE_MISMATCH",
+        )
+
+
+class EmployeeDocumentNotFound(AppException):
+    def __init__(self, detail: str = "Employee document not found"):
+        super().__init__(
+            message=detail,
+            status_code=404,
+            error_code="EMPLOYEE_DOCUMENT_NOT_FOUND",
+        )
+
+
+class UnsupportedDocumentFormat(AppException):
+    def __init__(self, detail: str = "Unsupported document format"):
+        super().__init__(
+            message=detail,
+            status_code=400,
+            error_code="UNSUPPORTED_DOCUMENT_FORMAT",
+        )
+
+
+class DocumentSizeExceeded(AppException):
+    def __init__(self, detail: str = "Document exceeds allowed size limit"):
+        super().__init__(
+            message=detail,
+            status_code=413,
+            error_code="DOCUMENT_SIZE_EXCEEDED",
         )

@@ -11,6 +11,9 @@ def parse_flexible_date(value: str | date) -> date:
     - DD-MM-YYYY or D-M-YYYY (e.g. 07-09-2026)
     - YYYY/MM/DD
     """
+    if isinstance(value, datetime):
+        return value.date()
+
     if isinstance(value, date):
         return value
 
