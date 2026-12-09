@@ -4,11 +4,9 @@ from datetime import datetime, time, timedelta, timezone
 
 from cryptography.fernet import InvalidToken
 from sqlalchemy import true
-
 from app.core.config import get_settings
 from app.enums.role_enums import UserRole
 from jose import jwt, ExpiredSignatureError, JWTError
-
 from app.exceptions.custom_exception import AccessTokenExpired
 
 ## responsibility of JWT handler
@@ -47,7 +45,7 @@ def create_refresh_token (user_id,user_role,organisation_id) :# life spam will 5
     expire = datetime.now(timezone.utc) + timedelta(
         days=REFRESH_TOKEN_EXPIRE_DAYS
     )
-    refresh_token_expiration_time = datetime.now(timezone.utc) + timedelta()
+    refresh_token_expiration_time = datetime.now()
 
     playload = {
         "user_id": str(user_id),

@@ -80,6 +80,7 @@ class AuthService:
         logger.info(f"verify otp for user {otp_schema.user_email}")
         user = await self.user_repo.get_by_email(str(otp_schema.user_email))
         if not user:
+            logger.info(f"user with email {otp_schema.user_email} not found")
             raise UserNotFound(f"User with email {otp_schema.user_email} not found")
 
         otp = await self.auth_repo.get_active_otp(user.id)
