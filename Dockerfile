@@ -17,7 +17,12 @@ ENV PATH="/opt/venv/bin:$PATH"
 COPY requirements.txt .
 
 # Install dependencies
-RUN pip install --no-cache-dir --retries=3 -r requirements.txt
+RUN python -m pip install \
+    --no-cache-dir \
+    --retries=10 \
+    --timeout=180 \
+    --index-url https://pypi.org/simple \
+    -r requirements.txt
 
 
 # ==============================
