@@ -1,4 +1,4 @@
-from sqlalchemy import UUID, ForeignKey
+from sqlalchemy import UUID, ForeignKey, Index
 import uuid
 from sqlalchemy.orm import Mapped, relationship
 from sqlalchemy.orm import mapped_column
@@ -9,6 +9,9 @@ from app.db.timestamp import TimestampMixin
 
 class EmployeeRoles(Base, TimestampMixin):
     __tablename__ = "employee_role"
+    __table_args__ = (
+        Index("idx_employee_role_employee_id", "employee_id", "organisation_roles_id"),
+    )
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         unique=True,

@@ -1,6 +1,7 @@
 import http from "k6/http";
 import { check, sleep } from "k6";
 import { SharedArray } from "k6/data";
+import exec from "k6/execution";
 import { Rate, Trend } from "k6/metrics";
 
 const USERS_FILE = __ENV.USERS_FILE || "./test_users.json";
@@ -33,7 +34,7 @@ export const options = {
 };
 
 export default function () {
-  const user = users[__ITER];
+  const user = users[exec.scenario.iterationInTest];
   const headers = { Authorization: `Bearer ${user.token}` };
   const query = `employee_latitude=${user.lat}&employee_longitude=${user.lng}`;
   const tags = { org: user.organisation_code };

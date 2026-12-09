@@ -4,7 +4,7 @@ from uuid import UUID
 
 from sqlalchemy import extract, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.core.logging_config import logger
 from app.enums.attandance_status import AttendanceStatus
@@ -164,7 +164,7 @@ class AttendanceRepo:
         try:
             stmt = (
                 select(Attendance)
-                .options(selectinload(Attendance.attendance_evidence))
+                .options(joinedload(Attendance.attendance_evidence))
                 .where(
                     Attendance.organisation_id == organisation_id,
                     Attendance.attendance_date == date.today(),
@@ -172,7 +172,7 @@ class AttendanceRepo:
                 )
             )
             result = await self.db.execute(stmt)
-            return result.scalars().first()
+            return result.unique().scalars().first()
         except AppException:
             raise
         except Exception as exc:

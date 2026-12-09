@@ -128,6 +128,7 @@ class AuthService:
             user_role=user.account_type,
             organisation_id=user.organisation_id,
             employee_id=employee_id,
+            permissions=permissions,
         )
         refresh_expires_at, refresh_token = create_refresh_token(
             user.id,
@@ -264,6 +265,7 @@ class AuthService:
             user_role=user.account_type,
             organisation_id=user.organisation_id,
             employee_id=employee_id,
+            permissions=permissions,
         )
         refresh_expires_at, new_refresh_token = create_refresh_token(
             user.id,
@@ -290,10 +292,43 @@ class AuthService:
             permission_list=list(permissions),
         )
 
-    async def verify_access_token(self, token: str) -> AuthContext:
-        payload = decode_token(token)
+    @staticmethod
+    def build_auth_context_from_payload(payload: dict) -> AuthContext | None:
+        """Build AuthContext directly from JWT claims when embedded permissions are present."""
         if payload.get("token_type") != "access":
             raise TokenInValid()
+
+        raw_permissions = payload.get("permissions")
+        raw_system_role = payload.get("system_role")
+        raw_user_id = payload.get("user_id")
+        if raw_permissions is None or raw_system_role is None or raw_user_id is None:
+            return None
+
+        if not isinstance(raw_permissions, (list, tuple, set)):
+            raise TokenInValid()
+
+        try:
+            user_id = UUID(str(raw_user_id))
+            raw_org_id = payload.get("organisation_id")
+            raw_emp_id = payload.get("employee_id")
+            organisation_id = UUID(str(raw_org_id)) if raw_org_id is not None else None
+            employee_id = UUID(str(raw_emp_id)) if raw_emp_id is not None else None
+        except (ValueError, TypeError) as exc:
+            raise TokenInValid() from exc
+
+        return AuthContext(
+            user_id=user_id,
+            organisation_id=organisation_id,
+            system_role=str(raw_system_role),
+            employee_id=employee_id,
+            permissions={str(perm) for perm in raw_permissions},
+        )
+
+    async def verify_access_token(self, token: str) -> AuthContext:
+        payload = decode_token(token)
+        fast_auth = self.build_auth_context_from_payload(payload)
+        if fast_auth is not None:
+            return fast_auth
 
         user = await self.user_repo.get_by_id(payload.get("user_id"))
         if not user:

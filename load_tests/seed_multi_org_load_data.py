@@ -19,9 +19,11 @@ from datetime import date, time
 import json
 from pathlib import Path
 import sys
+import time as time_mod
 import uuid
 
 from sqlalchemy import delete, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.db.database import Base, SessionLocal, engine
@@ -403,6 +405,7 @@ def seed_multi_org_load_data(
                     user_role=user.account_type,
                     organisation_id=org.id,
                     employee_id=employee.id,
+                    permissions=[perm.name for perm in perms],
                 )
                 exported_users.append(
                     {
@@ -428,40 +431,55 @@ def seed_multi_org_load_data(
     return exported_users
 
 
+def _run_with_db_retry(fn, attempts: int = 3, delay_seconds: float = 1.5):
+    for attempt in range(1, attempts + 1):
+        try:
+            return fn()
+        except OperationalError:
+            if attempt == attempts:
+                raise
+            time_mod.sleep(delay_seconds)
+
+
 def export_load_test_tokens(output_path: Path = DEFAULT_OUTPUT_PATH) -> list[dict]:
     """Mint fresh JWT tokens for already-seeded LOAD_ORG_* employees."""
-    exported_users: list[dict] = []
-    with SessionLocal() as db:
-        rows = db.execute(
-            select(Organisation, Branch, Employee, User)
-            .join(Branch, Branch.organisation_id == Organisation.id)
-            .join(Employee, Employee.organisation_branch_id == Branch.id)
-            .join(User, User.id == Employee.user_id)
-            .where(Organisation.organisation_code.like(f"{LOAD_ORG_PREFIX}%"))
-            .order_by(Organisation.organisation_code, Employee.employee_code)
-        ).all()
-        if not rows:
-            raise RuntimeError("No LOAD_ORG_* users found in database. Run seed first.")
+    def _query_rows():
+        with SessionLocal() as db:
+            return db.execute(
+                select(Organisation, Branch, Employee, User)
+                .join(Branch, Branch.organisation_id == Organisation.id)
+                .join(Employee, Employee.organisation_branch_id == Branch.id)
+                .join(User, User.id == Employee.user_id)
+                .where(Organisation.organisation_code.like(f"{LOAD_ORG_PREFIX}%"))
+                .order_by(Organisation.organisation_code, Employee.employee_code)
+            ).all()
 
-        for org, branch, employee, user in rows:
-            token = create_access_token(
-                user_id=user.id,
-                user_role=user.account_type,
-                organisation_id=org.id,
-                employee_id=employee.id,
-            )
-            exported_users.append(
-                {
-                    "organisation_code": org.organisation_code,
-                    "organisation_id": str(org.id),
-                    "employee_code": employee.employee_code,
-                    "employee_id": str(employee.id),
-                    "email": user.email,
-                    "lat": branch.latitude,
-                    "lng": branch.longitude,
-                    "token": token,
-                }
-            )
+    exported_users: list[dict] = []
+    rows = _run_with_db_retry(_query_rows)
+    if not rows:
+        raise RuntimeError("No LOAD_ORG_* users found in database. Run seed first.")
+
+    default_permissions = [perm_name for perm_name, _ in REQUIRED_ORG_PERMISSIONS]
+    for org, branch, employee, user in rows:
+        token = create_access_token(
+            user_id=user.id,
+            user_role=user.account_type,
+            organisation_id=org.id,
+            employee_id=employee.id,
+            permissions=default_permissions,
+        )
+        exported_users.append(
+            {
+                "organisation_code": org.organisation_code,
+                "organisation_id": str(org.id),
+                "employee_code": employee.employee_code,
+                "employee_id": str(employee.id),
+                "email": user.email,
+                "lat": branch.latitude,
+                "lng": branch.longitude,
+                "token": token,
+            }
+        )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(exported_users, indent=2), encoding="utf-8")
@@ -471,37 +489,40 @@ def export_load_test_tokens(output_path: Path = DEFAULT_OUTPUT_PATH) -> list[dic
 
 def cleanup_load_attendance(target_date: date | None = None) -> int:
     """Remove attendance & evidence rows only for LOAD_ORG_* organisations."""
-    with SessionLocal() as db:
-        org_ids = list(
-            db.execute(
-                select(Organisation.id).where(
-                    Organisation.organisation_code.like(f"{LOAD_ORG_PREFIX}%")
-                )
-            ).scalars()
-        )
-        if not org_ids:
-            print("[Cleanup] No LOAD_ORG_* organisations found.")
-            return 0
-
-        att_stmt = select(Attendance.id).where(Attendance.organisation_id.in_(org_ids))
-        if target_date is not None:
-            att_stmt = att_stmt.where(Attendance.attendance_date == target_date)
-        att_ids = list(db.execute(att_stmt).scalars())
-        if not att_ids:
-            print("[Cleanup] No load-test attendance records to delete.")
-            return 0
-
-        db.execute(
-            delete(AttendanceEvidence).where(
-                AttendanceEvidence.attendance_record_id.in_(att_ids)
+    def _cleanup() -> int:
+        with SessionLocal() as db:
+            org_ids = list(
+                db.execute(
+                    select(Organisation.id).where(
+                        Organisation.organisation_code.like(f"{LOAD_ORG_PREFIX}%")
+                    )
+                ).scalars()
             )
-        )
-        deleted = db.execute(
-            delete(Attendance).where(Attendance.id.in_(att_ids))
-        ).rowcount
-        db.commit()
-        print(f"[Cleanup] Deleted {deleted or 0} load-test attendance records.")
-        return int(deleted or 0)
+            if not org_ids:
+                print("[Cleanup] No LOAD_ORG_* organisations found.")
+                return 0
+
+            att_stmt = select(Attendance.id).where(Attendance.organisation_id.in_(org_ids))
+            if target_date is not None:
+                att_stmt = att_stmt.where(Attendance.attendance_date == target_date)
+            att_ids = list(db.execute(att_stmt).scalars())
+            if not att_ids:
+                print("[Cleanup] No load-test attendance records to delete.")
+                return 0
+
+            db.execute(
+                delete(AttendanceEvidence).where(
+                    AttendanceEvidence.attendance_record_id.in_(att_ids)
+                )
+            )
+            deleted = db.execute(
+                delete(Attendance).where(Attendance.id.in_(att_ids))
+            ).rowcount
+            db.commit()
+            print(f"[Cleanup] Deleted {deleted or 0} load-test attendance records.")
+            return int(deleted or 0)
+
+    return _run_with_db_retry(_cleanup)
 
 
 def reset_load_test_orgs() -> None:

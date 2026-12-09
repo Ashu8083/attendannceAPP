@@ -50,6 +50,10 @@ async_engine = create_async_engine(
     ASYNC_DATABASE_URL,
     connect_args=ASYNC_CONNECT_ARGS,
     pool_pre_ping=True,
+    pool_size=20,
+    max_overflow=30,
+    pool_timeout=30,
+    pool_recycle=300,
 )
 AsyncSessionLocal = async_sessionmaker(
     bind=async_engine,

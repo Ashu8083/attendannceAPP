@@ -19,6 +19,7 @@ def create_access_token(
     user_role,
     organisation_id: uuid.UUID | None,
     employee_id: uuid.UUID | None,
+    permissions: list[str] | set[str] | tuple[str, ...] | None = None,
 ) -> str:
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=ACCESS_TOKEN_EXPIRE_MINUTES
@@ -31,6 +32,8 @@ def create_access_token(
         "token_type": "access",
         "exp": expire,
     }
+    if permissions is not None:
+        payload["permissions"] = sorted({str(perm) for perm in permissions})
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 

@@ -107,6 +107,7 @@ async def punch_in_attendance(
             employee_latitude=employee_latitude,
             employee_longitude=employee_longitude,
             face_image=image_bytes,
+            existing_today=existing_attendance,
         )
         return CommonJSONResponse(
             message="Punch-in successful",
@@ -170,6 +171,7 @@ async def punch_out_attendance(
         employee_latitude=employee_latitude,
         employee_longitude=employee_longitude,
         face_image=image_bytes,
+        existing_today=existing_attendance,
     )
     return CommonJSONResponse(
         message="Punch-out successful",

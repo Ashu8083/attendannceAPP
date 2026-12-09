@@ -85,7 +85,13 @@ class TestAttendanceService:
             organisation_id,
     ):
         employee_repo.get_employee_by_employee_id.return_value = employee
-        attendance_repo.get_today_punch_in.return_value = object()
+        attendance_repo.get_employee_today_attendance.return_value = Attendance(
+            organisation_id=organisation_id,
+            employee_id=employee_id,
+            attendance_date=date.today(),
+            is_punchin=True,
+            status=AttendanceStatus.PRESENT,
+        )
 
         with pytest.raises(TodayAttendanceAlreadyTaken):
             asyncio.run(

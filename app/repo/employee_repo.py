@@ -3,7 +3,7 @@ from uuid import UUID
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.core.logging_config import logger
 from app.enums.employee_status import EmployeeStatus
@@ -24,10 +24,10 @@ class EmployeeRepo:
 
     def _employee_options(self):
         return (
-            selectinload(Employee.organisation),
-            selectinload(Employee.branch),
-            selectinload(Employee.employee_details),
-            selectinload(Employee.user),
+            joinedload(Employee.organisation),
+            joinedload(Employee.branch),
+            joinedload(Employee.employee_details),
+            joinedload(Employee.user),
         )
 
     async def generate_employee_code(self, organisation_id: UUID) -> str:
@@ -165,7 +165,7 @@ class EmployeeRepo:
                 stmt = stmt.where(Employee.employee_code == employee_search.employee_code)
 
             result = await self.db.execute(stmt)
-            return list(result.scalars().all())
+            return list(result.unique().scalars().all())
         except AppException:
             raise
         except Exception as exc:
@@ -181,7 +181,7 @@ class EmployeeRepo:
                 .where(Employee.id == employee_id)
             )
             result = await self.db.execute(stmt)
-            return result.scalars().first()
+            return result.unique().scalars().first()
         except AppException:
             raise
         except Exception as exc:
@@ -257,7 +257,7 @@ class EmployeeRepo:
                 )
             )
             result = await self.db.execute(stmt)
-            return result.scalars().first()
+            return result.unique().scalars().first()
         except AppException:
             raise
         except Exception as exc:
@@ -281,7 +281,7 @@ class EmployeeRepo:
                 )
             )
             result = await self.db.execute(stmt)
-            return result.scalars().first()
+            return result.unique().scalars().first()
         except AppException:
             raise
         except Exception as exc:
@@ -304,7 +304,7 @@ class EmployeeRepo:
             if organisation_id is not None:
                 stmt = stmt.where(Employee.organisation_id == organisation_id)
             result = await self.db.execute(stmt)
-            return list(result.scalars().all())
+            return list(result.unique().scalars().all())
         except AppException:
             raise
         except Exception as exc:
@@ -328,7 +328,7 @@ class EmployeeRepo:
                 )
             )
             result = await self.db.execute(stmt)
-            return list(result.scalars().all())
+            return list(result.unique().scalars().all())
         except AppException:
             raise
         except Exception as exc:
@@ -344,7 +344,7 @@ class EmployeeRepo:
                 .where(Employee.organisation_id == organisation_id)
             )
             result = await self.db.execute(stmt)
-            return list(result.scalars().all())
+            return list(result.unique().scalars().all())
         except AppException:
             raise
         except Exception as exc:
@@ -379,7 +379,7 @@ class EmployeeRepo:
                 .where(Employee.user_id == user_id)
             )
             result = await self.db.execute(stmt)
-            return result.scalars().first()
+            return result.unique().scalars().first()
         except AppException:
             raise
         except Exception as exc:

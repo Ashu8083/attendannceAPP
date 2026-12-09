@@ -37,6 +37,8 @@ from app.schemas.attendance_schema import (
 )
 from app.utils.file_storage_service import FileService
 
+_UNSET = object()
+
 
 class AttendanceService:
     def __init__(
@@ -192,6 +194,7 @@ class AttendanceService:
         employee_longitude: float,
         employee_id: uuid.UUID,
         organisation_id: uuid.UUID,
+        existing_today: Attendance | None | object = _UNSET,
     ):
         employee = await self.employee_repo.get_employee_by_employee_id(
             employee_id=employee_id,
@@ -209,25 +212,20 @@ class AttendanceService:
             require_office_location=is_wfo,
         )
 
-        existing = await self.attendance_record_repo.get_today_punch_in(
-            organisation_id=organisation_id,
-            employee_id=employee_id,
-        )
-        if existing:
+        if existing_today is _UNSET:
+            existing_today = await self.attendance_record_repo.get_employee_today_attendance(
+                organisation_id=organisation_id,
+                employee_id=employee_id,
+            )
+        if existing_today is not None and getattr(existing_today, "is_punchin", False) is True:
             logger.info("User Already Punched")
             raise TodayAttendanceAlreadyTaken()
 
-        existing_today = await self.attendance_record_repo.get_employee_today_attendance(
-            organisation_id=organisation_id,
-            employee_id=employee_id,
-        )
-        if isinstance(existing_today, Attendance) and existing_today.is_punchin is True:
-            raise TodayAttendanceAlreadyTaken()
-
-        live_embedding = await asyncio.to_thread(extract_face_embedding_db, face_image)
         store_embedding = await self.employee_face_repo.get_embedding_by_employee_id(employee_id)
         if not store_embedding:
             raise FaceNotFound()
+
+        live_embedding = await asyncio.to_thread(extract_face_embedding_db, face_image)
 
         threshold = 0.65
         face_similarity, _ = await asyncio.to_thread(
@@ -290,6 +288,7 @@ class AttendanceService:
         employee_longitude: float,
         organisation_id: uuid.UUID,
         employee_id: uuid.UUID,
+        existing_today: Attendance | None | object = _UNSET,
     ):
         employee = await self.employee_repo.get_employee_by_employee_id(
             employee_id=employee_id,
@@ -298,14 +297,6 @@ class AttendanceService:
         if not employee:
             logger.error("employee %s of organisation %s is not found", employee_id, organisation_id)
             raise EmployeeNotFound()
-
-        already_out = await self.attendance_record_repo.get_today_punch_out(
-            organisation_id=organisation_id,
-            employee_id=employee_id,
-        )
-        if already_out:
-            logger.info("Employee %s of Organisation %s Attendance Already Taken", employee_id, organisation_id)
-            raise TodayAttendanceAlreadyTaken()
 
         is_wfo = employee.work_mode == WorkMode.WFO
         distance_info = self._evaluate_office_distance(
@@ -316,19 +307,27 @@ class AttendanceService:
             require_office_location=is_wfo,
         )
 
-        attendance_record = await self.attendance_record_repo.get_employee_today_attendance(
-            organisation_id=organisation_id,
-            employee_id=employee_id,
+        attendance_record = (
+            await self.attendance_record_repo.get_employee_today_attendance(
+                organisation_id=organisation_id,
+                employee_id=employee_id,
+            )
+            if existing_today is _UNSET
+            else existing_today
         )
         if not attendance_record:
             raise AttendanceNotFound()
         if getattr(attendance_record, "is_punchin", True) is False:
             raise NotPunchIn()
+        if getattr(attendance_record, "is_punchout", False) is True:
+            logger.info("Employee %s of Organisation %s Attendance Already Taken", employee_id, organisation_id)
+            raise TodayAttendanceAlreadyTaken()
 
-        live_embedding = await asyncio.to_thread(extract_face_embedding_db, face_image)
         store_embedding = await self.employee_face_repo.get_embedding_by_employee_id(employee_id)
         if not store_embedding:
             raise FaceNotFound()
+
+        live_embedding = await asyncio.to_thread(extract_face_embedding_db, face_image)
 
         threshold = 0.65
         face_similarity, _ = await asyncio.to_thread(
