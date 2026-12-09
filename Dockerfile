@@ -21,7 +21,7 @@ RUN python -m pip install \
     --no-cache-dir \
     --retries=20 \
     --timeout=600 \
-    --index-url https://pypi.org/simple \3
+    --index-url https://pypi.org/simple \
     -r requirements.txt
 
 
