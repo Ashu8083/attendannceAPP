@@ -4,6 +4,8 @@ services:
   web:
     build: .
     container_name: HSRM
+    environment:
+      - TZ=Asia/Kolkata
     ports:
       - "8000:8000"
     volumes:
