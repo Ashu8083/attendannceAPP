@@ -1,8 +1,8 @@
 # Runamarga HRMS — Comprehensive Project Documentation
 
-**Runamarga HRMS (`attendance-app`)** is a multi-tenant Software-as-a-Service (SaaS) Human Resource Management System and Biometric/Geofenced Attendance backend built with **FastAPI**, **SQLAlchemy 2.0**, **PostgreSQL**, **Redis**, **Celery**, and **InsightFace**.
+**Runamarga HRMS (`attendance-app`)** is a multi-tenant Software-as-a-Service (SaaS) Human Resource Management System and Biometric/Geofenced Attendance backend built with **FastAPI**, **Async SQLAlchemy 2.0 (`asyncpg`)**, **PostgreSQL**, **Redis**, **Celery**, **InsightFace**, and **Prometheus**.
 
-> **Related Documentation**: For client/UI integration specifications, see [FRONTEND_REQUIREMENTS.md](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/FRONTEND_REQUIREMENTS.md) and [README.md](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/README.md).
+> **Related Documentation**: For client/UI integration specifications, see [FRONTEND_REQUIREMENTS.md](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/FRONTEND_REQUIREMENTS.md), [BUG_FIX_REPORT.md](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/BUG_FIX_REPORT.md), and [README.md](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/README.md).
 
 ---
 
@@ -12,14 +12,14 @@
 2. [Technology Stack](#2-technology-stack)
 3. [Architecture & Request Lifecycle](#3-architecture--request-lifecycle)
 4. [Directory & Module Reference](#4-directory--module-reference)
-5. [Database Schema & Data Models](#5-database-schema--data-models)
+5. [Database Schema, Indexes & Data Models](#5-database-schema-indexes--data-models)
 6. [Authentication, Device Tracking & RBAC](#6-authentication-device-tracking--rbac)
 7. [Core Business Workflows](#7-core-business-workflows)
 8. [API Endpoints Reference](#8-api-endpoints-reference)
 9. [Background Tasks, Email & Storage](#9-background-tasks-email--storage)
 10. [Configuration, Seeding, Migrations & Deployment](#10-configuration-seeding-migrations--deployment)
-11. [Testing & Logging](#11-testing--logging)
-12. [Known Gaps & Technical Debt](#12-known-gaps--technical-debt)
+11. [Testing, Load Testing & Logging](#11-testing-load-testing--logging)
+12. [Remaining Gaps & Integration Notes](#12-remaining-gaps--integration-notes)
 
 ---
 
@@ -27,13 +27,13 @@
 
 Runamarga HRMS separates platform-wide administration from tenant-scoped operations using `AccountType` (`SYSTEM` vs `ORGANISATION`):
 
-- **Multi-Tenant Organisation Management**: Onboard tenant organisations with auto-generated organisation codes (`{PREFIX}-{6HEX}`), branch locations, subscriptions, and seeded default roles.
-- **Passwordless OTP Authentication & Device Binding**: 6-digit OTP sent via SMTP email, exchanged for HS256 JWT access tokens (15 min) and rotating refresh tokens (7 days) bound to a client `UserDeviceDetails` record (`android`, `ios`, `web`).
-- **Biometric Face Recognition**: Uses InsightFace (`buffalo_l` on `CPUExecutionProvider`) via OpenCV to extract normalized 512-D face embeddings (`EmployeeFaceModel`) and verify live selfies with cosine similarity (`threshold > 0.65`).
-- **Geofenced Attendance Tracking**: Validates WFO (Work From Office) check-in/check-out coordinates against organisation coordinates and `allowed_radius` using `geopy.distance.geodesic`, while saving photographic evidence (`AttendanceEvidence`) to disk.
-- **Employee, Department, Team & Leave Lifecycle**: Employee onboarding with auto-generated codes (`EMP001`), profile picture uploads, department/team structures, and leave application/approval workflows.
-- **Granular RBAC**: Dual-scope permissions (`SYSTEM` and `ORGANISATION`) mapped to `SystemRoles` and `OrganisationRoles`.
-- **Automated Payroll Worker (Celery + Redis)**: Background beat scheduler and task workers for calculating attendance-adjusted salaries and generating `PaySlip` records.
+- **Multi-Tenant Organisation & Branch Management**: Onboard tenant organisations with auto-generated organisation codes (`{PREFIX}-{6HEX}`), full multi-branch CRUD (`Branch`) with per-branch geofencing/paid leaves/status/verification/restore, subscriptions, and seeded default roles.
+- **Passwordless OTP & Stateless JWT Auth**: 6-digit OTP sent via SMTP email, exchanged for HS256 JWT access tokens (`15 min`, carrying embedded `permissions`, `system_role`, `organisation_id`, and `employee_id`) and single-use rotating refresh tokens (`7 days`) bound to `UserDeviceDetails` (`android`, `ios`, `web`).
+- **Biometric Face Recognition**: Uses InsightFace (`buffalo_l` on `CPUExecutionProvider`) via OpenCV to extract L2-normalized 512-D embeddings (`EmployeeFaceModel`) and verify live selfies via cosine similarity (`threshold > 0.65`).
+- **Branch-Aware Geofenced Attendance**: Computes live distance (`GET /employee/attendance/distance`) and enforces `WFO` geofencing on punch-in/out using `geopy.distance.geodesic(...).meters`, checking assigned `Branch` coordinates/radius first before falling back to `Organisation` coordinates, while saving photographic `AttendanceEvidence`.
+- **Employee, Documents, Department, Team, Shift, Calendar & Leave Lifecycles**: Employee onboarding (`EMP001`), KYC/profile document locker (`photo`, `aadhaar`, `pan`, `resume`), shifts, organisation holiday calendars/work schedules, departments/teams, attendance regularization, and leave workflows.
+- **Granular RBAC**: Dual-scope permissions (`SYSTEM` and `ORGANISATION`) mapped to `SystemRoles` and `OrganisationRoles` with wildcard `"*"` support.
+- **Automated Payroll Worker (Celery + Redis) & Observability**: Background beat scheduler/workers computing attendance-adjusted `PaySlip` records, plus Prometheus (`/metrics`), Loki, and Grafana Alloy monitoring in `compose.yaml`.
 
 ---
 
@@ -41,50 +41,48 @@ Runamarga HRMS separates platform-wide administration from tenant-scoped operati
 
 | Layer | Technology | Version / Details (`requirements.txt`) |
 | :--- | :--- | :--- |
-| **Web Framework** | FastAPI | `0.138.0` (with Uvicorn `0.49.0`) |
-| **Language** | Python | `3.11` (Docker base `python:3.11-slim`) |
-| **ORM & Migrations** | SQLAlchemy / Alembic | `2.0.51` / `1.18.4` |
-| **Database** | PostgreSQL | `psycopg2-binary 2.9.12`, `asyncpg 0.31.0`, `pgvector 0.5.0` |
-| **Validation & Settings** | Pydantic / Pydantic-Settings | `2.13.4` / `2.14.2` |
-| **Cache & Message Broker** | Redis / Celery | `redis 6.2.0`, `celery 5.6.3` |
-| **Auth & Security** | python-jose, PyJWT, passlib, bcrypt | `python-jose 3.5.0`, `PyJWT 2.13.0`, `bcrypt 5.0.0` |
-| **Face Recognition** | InsightFace, ONNX Runtime, OpenCV | `insightface 1.0.1`, `onnxruntime 1.23.2`, `opencv-python 5.0.0.93` |
-| **Geolocation** | GeoPy | `geopy 2.4.1` |
-| **Email** | FastAPI-Mail / Jinja2 | `fastapi-mail 1.6.5`, `aiosmtplib 5.1.2` |
-| **Testing** | Pytest | `pytest 9.1.1` |
+| **Web Framework** | FastAPI / Starlette | `fastapi 0.141.1`, `starlette 1.6.0`, `uvicorn 0.52.4` |
+| **Language & Runtime** | Python | `3.12` (Docker base `python:3.12-slim`) |
+| **Async ORM & Migrations** | SQLAlchemy / Alembic | `SQLAlchemy 2.0.52`, `alembic 1.19.1` |
+| **PostgreSQL Drivers** | asyncpg / psycopg2 / psycopg | `asyncpg 0.32.0`, `psycopg2-binary 2.9.13`, `psycopg 3.3.2`, `pgvector 0.5.1` |
+| **Validation & Settings** | Pydantic / Pydantic-Settings | `pydantic 2.13.4`, `pydantic-settings 2.15.0` |
+| **Cache & Task Queue** | Redis / Celery | `redis 8.1.0`, `celery 5.7.0` |
+| **Auth & Security** | python-jose, PyJWT, cryptography | `python-jose 3.5.0`, `PyJWT 2.10.1`, `cryptography 50.0.2` |
+| **Face Recognition & Media** | InsightFace, ONNX Runtime, OpenCV, Pillow | `insightface 1.0.1`, `onnxruntime 1.23.2`, `opencv-python 5.0.0.93`, `pillow 12.0.0` |
+| **Geolocation & Metrics** | GeoPy / Prometheus Instrumentator | `geopy 2.5.0`, `prometheus-fastapi-instrumentator 8.1.0` |
+| **Email** | FastAPI-Mail | `fastapi-mail 1.6.8` |
+| **Testing & Load Benchmarking** | Pytest / k6 | `pytest 9.2.0` + external `k6` scripts (`load_tests/`) |
 
 ---
 
 ## 3. Architecture & Request Lifecycle
 
-The application implements a **Layered Architecture** (**API Routers → Services → Repositories → SQLAlchemy Models**) with FastAPI dependency injection (`app/dependancy/`) and an explicit `UnitOfWork` context manager (`app/db/UnitOfWork.py`) for transaction commit/rollback control.
+The application implements an **Async Layered Architecture** (**API Routers → Services → Independent Repositories → SQLAlchemy Models**) with FastAPI dependency injection (`app/dependancy/`) and `UnitOfWork` (`app/db/UnitOfWork.py`) for transaction commit/rollback safety. Repositories handle SQL exceptions independently without a shared base class, logging internal tracebacks while raising `DatabaseInternalError()`.
 
 ```mermaid
 flowchart LR
     Client["Web / Mobile Client"] --> MW["RequestMiddleware (UUID request_id + timing)"]
-    MW --> AuthDep["get_current_auth (JWT + DB AuthContext)"]
-    AuthDep --> PermDep["PermissionChecker (RBAC guard)"]
+    MW --> AuthDep["get_current_auth (Stateless JWT / DB Fallback)"]
+    AuthDep --> PermDep["PermissionChecker (system_role + permission / '*')"]
     PermDep --> Router["FastAPI Router (app/api/*)"]
     Router --> Service["Service Layer (app/service/*)"]
-    Service --> Repo["Repository Layer (app/repo/*)"]
-    Repo --> DB[("PostgreSQL")]
+    Service --> Repo["Independent Async Repositories (app/repo/*)"]
+    Repo --> DB[("PostgreSQL (asyncpg pool)")]
     Service --> Face["InsightFace / OpenCV"]
     Service --> Storage["LocalFileService (/uploads)"]
     Service --> Mail["FastAPI-Mail (BackgroundTasks)"]
 ```
 
-### Application Startup & Middleware ([main.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/main.py))
-1. **Lifespan**: Verifies PostgreSQL connectivity (`SELECT 1`) and runs `Base.metadata.create_all(bind=engine)` for development table initialization.
-2. **CORS**: Enabled with `allow_credentials=True`, `allow_methods=["*"]`, `allow_headers=["*"]`.
-3. **`RequestMiddleware`**: Assigns a UUID `request_id` (`request.state.request_id` and `request_id_ctx` contextvar) and logs request duration.
+### Application Startup & Middleware ([app/main.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/main.py) & [main.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/main.py))
+1. **Lifespan**: Verifies PostgreSQL connectivity (`SELECT 1`), runs `Base.metadata.create_all` during startup, and disposes both `redis_client` and `async_engine` cleanly on shutdown.
+2. **CORS**: Uses `settings.allowed_cors_origins` parsed from `CORS_ORIGINS` (`localhost`/`127.0.0.1` ports `3000` and `5173` by default), with `allow_credentials=True`.
+3. **Observability & Middleware**: Exposes `GET /metrics` via `Instrumentator().instrument(app).expose(app)` and applies `RequestMiddleware` (`request.state.request_id` + duration logging).
 4. **Global Exception Handlers** ([exception_handaler.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/exceptions/exception_handaler.py)):
    - `AppException` → `{"success": false, "error": {"code": ..., "message": ...}}`
    - `RequestValidationError` (422) → `{"success": false, "error": {"code": "VALIDATION_ERROR", "details": ...}}`
    - `HTTPException` → `{"success": false, "error": {"code": "HTTP_ERROR", "message": ...}}`
    - `Exception` (500) → `{"success": false, "error": {"code": "INTERNAL_SERVER_ERROR", "message": "Something went wrong."}}`
-5. **Static Mount & Response Envelope**:
-   - `/uploads` serves local files from the `uploads/` directory.
-   - Mounted routers default to `CommonJSONResponse` (`{"success": true, "message": "...", "data": ...}`), except endpoints returning `JSONResponse` directly (such as `/auth/*`).
+5. **Static Uploads**: Ensures `uploads/` exists at startup and mounts `/uploads`. Mounted routers default to `CommonJSONResponse` (`{"success": true, "message": "...", "data": ...}`), except endpoints returning `JSONResponse`, `FileResponse`, or direct Pydantic/JSON values.
 
 ---
 
@@ -92,223 +90,185 @@ flowchart LR
 
 ```text
 attendance-app/
-├── main.py                         # FastAPI app, lifespan, middleware, router mounting
-├── Dockerfile                      # Python 3.11-slim + OpenCV libs + uvicorn entrypoint
-├── compose.yaml                    # Docker Compose web service (port 8000)
-├── alembic.ini                     # Alembic configuration
-├── migrations/                     # Alembic env.py & 17 versioned migration scripts
-├── requirements.txt                # Pinned Python dependencies
+├── main.py                              # Compatibility re-export shim from app.main
+├── Dockerfile                           # Python 3.12-slim + OpenCV libs + non-root appuser + uvicorn app.main:app
+├── compose.yaml                         # Web, Prometheus (9091), Loki (3100), Grafana Alloy (12345), TZ=Asia/Kolkata
+├── alembic.ini                          # Alembic configuration
+├── migrations/versions/                 # 18 Alembic migration scripts
+├── monitoring/                          # Prometheus, Loki, and Grafana Alloy configs
+├── load_tests/                          # Multi-org seeder + k6 punch & API capacity ramp scripts
+├── requirements.txt                     # Pinned Python dependencies
 ├── app/
-│   ├── api/                        # FastAPI routers
-│   │   ├── __init__.py             # Aggregates active `all_router` list
-│   │   ├── auth_api.py             # OTP login, OTP verify, token refresh, logout
-│   │   ├── team_api.py             # Team CRUD & search
-│   │   ├── organisation_calendar.api.py # (Unmounted) Calendar, holidays, work schedule
-│   │   ├── testemailrouter.py      # SMTP test route
-│   │   ├── organisation_admin_api/ # Org-admin endpoints (employees, attendance, leaves, depts, roles, unmounted shifts)
-│   │   ├── organisation_user_api/  # Employee self-service (attendance, profile/face, leaves)
-│   │   ├── role_permission_apis/   # Permission creation route
-│   │   └── system_admin_api/       # Platform admin (organisations, org admins, users, system roles, damage control)
-│   ├── auth/                       # `AuthContext` & `PermissionChecker`
-│   ├── core/                       # `Settings`, rotating file logger, OTP generator, `CommonJSONResponse`, request context
-│   ├── db/                         # SQLAlchemy engine/session (`get_db`), `UnitOfWork`, `TimestampMixin`
-│   ├── dependancy/                 # `get_current_auth` & service factory dependencies
-│   ├── email_service/              # FastAPI-Mail SMTP config, `EmailService`, HTML templates
-│   ├── enums/                      # Domain enumerations (status, roles, scopes, payroll, subscriptions, etc.)
-│   ├── exceptions/                 # `AppException`, domain exception classes, global handlers
-│   ├── face_model/                 # InsightFace `buffalo_l` singleton, embedding extraction, cosine matcher
-│   ├── helperFunction/             # GeoPy distance calculator (`get_distance`) & flexible date parser
-│   ├── middleware/                 # `RequestMiddleware`
-│   ├── models/                     # SQLAlchemy 2.0 ORM models
-│   ├── redis_config/               # Async Redis client & `publish_payroll_task` stream producer
-│   ├── repo/                       # Data-access repositories
-│   ├── schemas/                    # Pydantic v2 request/response DTOs
-│   ├── security/                   # JWT creation/decoding (`HS256`)
-│   ├── seeder/                     # `main_seeder.py` (full system seed) & `employee_face_seeder.py`
-│   ├── service/                    # Business logic services
-│   ├── tasks/                      # Celery worker (`payroll_worker.py`) & beat scheduler (`scheduler.py`)
-│   ├── test/                       # Pytest unit tests & fixtures
-│   └── utils/                      # `FileService` interface & `LocalFileService`
-└── uploads/                        # Local storage for attendance images & profile pictures
+│   ├── main.py                          # FastAPI app, lifespan, CORS, Prometheus /metrics, routers
+│   ├── api/                             # FastAPI routers
+│   │   ├── __init__.py                  # Aggregates 20 active routers in `all_router`
+│   │   ├── auth_api.py                  # OTP login, OTP verify, token refresh, logout
+│   │   ├── employee_document_api.py     # Self-service & HR employee KYC/document CRUD + downloads
+│   │   ├── organisation_calendar_api.py # Mounted calendar, paginated holidays & work schedules
+│   │   ├── team_api.py                  # Team CRUD & filtered search (`/team/search`)
+│   │   ├── testemailrouter.py           # Unmounted SMTP test route
+│   │   ├── organisation_admin_api/      # Branches, employees, attendance, leaves, departments, shifts, roles
+│   │   ├── organisation_user_api/       # Self attendance + `/distance`, profile/face, leaves
+│   │   ├── role_permission_apis/        # System-scoped `/role/create-permission`
+│   │   └── system_admin_api/            # Organisations, org admins, users, system roles, damage control, empty subscription file
+│   ├── auth/                            # `AuthContext` & async `PermissionChecker`
+│   ├── core/                            # `Settings`, rotating file logger, OTP generator, `CommonJSONResponse`
+│   ├── db/                              # Async/sync engines (`database.py`), `UnitOfWork`, `TimestampMixin`
+│   ├── dependancy/                      # Stateless/fallback `get_current_auth` & async service dependencies
+│   ├── email_service/                   # FastAPI-Mail SMTP config, `EmailService`, Jinja2 templates
+│   ├── enums/                           # Domain enumerations (including `EmployeeDocumentType`)
+│   ├── exceptions/                      # `AppException`, `DatabaseInternalError`, custom domain exceptions, handlers
+│   ├── face_model/                      # Thread-safe InsightFace `buffalo_l` loader, embedding extractor, cosine matcher
+│   ├── helperFunction/                  # GeoPy `get_distance` & `parse_flexible_date`
+│   ├── middleware/                      # `RequestMiddleware`
+│   ├── models/                          # SQLAlchemy 2.0 ORM models + composite/FK indexes
+│   ├── redis_config/                    # Async Redis client & `publish_payroll_task` stream producer
+│   ├── repo/                            # Independent async repositories (per-method error logging/rollback)
+│   ├── schemas/                         # Pydantic v2 request/response DTOs
+│   ├── security/                        # HS256 JWT creation (`permissions` claim) & decoding
+│   ├── seeder/                          # `main_seeder.py` & `employee_face_seeder.py`
+│   ├── service/                         # Async business logic services
+│   ├── tasks/                           # Celery payroll worker (`payroll_worker.py`) & beat scheduler
+│   ├── test/                            # Pytest suite (`app/test/unit_test/`) & fixtures
+│   └── utils/                           # `FileService`, `LocalFileService`, image compression utilities
+└── uploads/                             # Local storage for attendance snapshots, profiles & documents
 ```
 
 ---
 
-## 5. Database Schema & Data Models
+## 5. Database Schema, Indexes & Data Models
 
-All models inherit `Base` (`app/db/database.py`) and most include `TimestampMixin` (`created_at`, `updated_at`).
+All models inherit `Base` (`app/db/database.py`) and most include `TimestampMixin` (`created_at`, `updated_at`). `database.py` provides both `async_engine` (`pool_pre_ping=True`, `pool_size=20`, `max_overflow=30`, `pool_timeout=30`, `pool_recycle=300`) for FastAPI and sync `engine` for Alembic/Celery/CLI seeders.
 
 ### 5.1 Multi-Tenancy & Organisational Structure
 - **`Organisation`** (`organisation`): Tenant root (`id`, `name`, `organisation_code`, `status`, `organisation_email`, `address`, `phone_number`, `latitude`, `longitude`, `allowed_radius` default `100`, `number_of_employee`).
-- **`Subscription`** (`subscriptions`): One-to-one with `Organisation`; tracks `subscription_type` (`FREEMIUM`, `BASIC`, `PREMIMUM`), `subscription_duration` (`UNDFIND`, `YEARLY`, `MONTHLY`), `starting_date`, `ending_date`, `subscription_status`.
-- **`Branch`** (`branches`): Sub-locations under an organisation with `address`, `city`, `state`, `zip_code`, `latitude`, `longitude`, `geofencing`, `grace_period`, `total_number_of_paid_leaves`, `is_verified`, `status`.
-- **`DepartmentModel`** (`department`): Unique `(organisation_id, name)`; links `department_head` (`employees.id`), `branch_id`, and `department_status` (`ACTIVATE`, `DEACTIVATE`, `DELETED`).
-- **`Team`** (`teams`): Belongs to `DepartmentModel`; tracks `name`, `team_head` (`employees.id`), `description`, `is_activated`, `delete_at`.
+- **`Subscription`** (`subscriptions`): One-to-one with `Organisation`; tracks `subscription_type`, `subscription_duration`, `starting_date`, `ending_date`, `subscription_status`.
+- **`Branch`** (`branches`): Sub-locations with `address`, `city`, `state`, `zip_code`, `latitude`, `longitude`, `geofencing`, `grace_period`, `total_number_of_paid_leaves`, `is_verified`, `status`.
+- **`DepartmentModel`** (`department`): Unique `(organisation_id, name)` + `idx_department_org_name`; nullable `department_head`, `branch_id`, and `department_status`.
+- **`Team`** (`teams`): Belongs to `DepartmentModel`; tracks `name`, `branch_id`, `team_head`, `description`, `is_activated`, `delete_at`.
 - **`Shift`** (`shift`): Belongs to `Organisation` and `Branch`; defines `start_time`, `end_time`, `grace_minutes`, `break_time_minutes`, `break_type`.
-- **`OrganisationCalendar`**, **`OrganisationWorkSchedule`**, **`Holidays`**: Financial year calendar, weekly working-day schedule, and holiday entries (`NATIONAL`, `ORGANIZATION`, `OTHER`).
+- **`OrganisationCalendar`**, **`OrganisationWorkSchedule`**, **`Holidays`**: Financial calendar, weekly schedule, and holidays (`ondelete="CASCADE"` on holiday calendar FK).
 
 ### 5.2 Users, Auth & RBAC
-- **`User`** (`user`): `id`, `organisation_id` (nullable for `SYSTEM` users), `full_name`, `email` (unique), `profile_image`, `password_hash`, `account_type` (`SYSTEM`, `ORGANISATION`), `status` (`ACTIVE`, `SUSPENDED`, `DELETED`).
-- **`UserDeviceDetails`** (`userdevice`): Unique per `(user_id, device_type, device_unique_id)`; tracks `firebase_fcm_token`, `last_login`, `logout_time`, `is_login`.
-- **`Token`** (`tokens` / `token_repo`): Stores `refresh_token`, `device_id`, `is_revoked`, `expires_at`.
+- **`User`** (`user`): `id`, `organisation_id` (nullable for `SYSTEM`), `full_name`, `email` (unique), `profile_image`, `password_hash`, `account_type`, `status` (`idx_user_email`, `idx_user_organisation_id`).
+- **`UserDeviceDetails`** (`userdevice`): Unique `(user_id, device_type, device_unique_id)`, `idx_user_device`.
+- **`Token`** (`token`): `refresh_token`, `device_id`, `is_revoked`, `expires_at`.
 - **`TempOtpStorage`**: Temporary OTP storage per `user_id` (`otp`, `date`, `expire_time`, `is_expired`).
-- **RBAC Tables**:
-  - `Permission` (`name`, `description`, `scope`: `ORGANISATION` | `SYSTEM`, `assignable`)
-  - `SystemRoles` ↔ `SystemRolePermissions` ↔ `UserRole` (for `SYSTEM` users)
-  - `OrganisationRoles` ↔ `OrganisationLevelRolePermissions` ↔ `EmployeeRoles` (for `ORGANISATION` employees)
+- **RBAC Tables**: `Permission`, `SystemRoles` ↔ `SystemRolePermissions` ↔ `UserRole`, `OrganisationRoles` ↔ `OrganisationLevelRolePermissions` ↔ `EmployeeRoles` (`idx_employee_role_employee_id`).
 
-### 5.3 Employees, Attendance & Leaves
-- **`Employee`** (`employees`): Unique `(organisation_id, employee_code)`; links `user_id`, `department_id`, `team_id`, `organisation_branch_id`, `supervisor`, `shift_id`, `designation`, `employee_status` (`ACTIVE`, `SUSPENDED`, `DELETE`), `join_date`, `work_mode` (`WFO`, `WFH`).
-- **`EmployeeDetails`**: 1:1 profile (`employee_profile_image`, `full_name`, `dob`, `gender`, `marital_status`, `address`, `city`, `state`).
-- **`EmployeeDocuments`**: `photo_url`, `aadhaar_document_url`, `pan_document_url`, `resume_url`.
-- **`EmployeeFaceModel`**: Stores face embedding vector (`list[float]`) per employee.
-- **`Attendance`** (`attendance_records`): Unique per `(employee_id, attendance_date)`; stores `branches`, `is_punchin`, `punchin_time`, `is_punchout`, `punchout_time`, `status` (`PRESENT`, `ABSENT`, `LEAVE`), `work_mode`.
-- **`AttendanceEvidence`** (`attendance_record_evidence`): Stores `face_match_score`, `type` (`CHECKIN`, `CHECKOUT`), and `face_profile_url`.
-- **`AttendanceLog`** (`attendance_log`): Audit log tying `attendance_records_id`, `device_id`, `log`, `is_success`.
-- **`LeaveRequest`** (`leave_requests`): `start_date`, `end_date`, `status` (`PENDING`, `APPROVED`, `REJECTED`), `reason`, `approved_by`, `approved_at`, `is_paid`.
+### 5.3 Employees, Face, Attendance & Documents
+- **`Employee`** (`employees`): Unique `(organisation_id, employee_code)`, `idx_employee_id`, `idx_employee_status`, `idx_user_id`; links `user_id`, `department_id`, `team_id`, `organisation_branch_id`, `supervisor`, `shift_id`, `designation`, `employee_status`, `join_date`, `work_mode`.
+- **`EmployeeDetails`** (`employee_details`): 1:1 profile with composite indexes `idx_employee_identity`, `idx_city`, `idx_employee_profile_image`.
+- **`EmployeeDocuments`** (`employee_documents`): Unique `employee_id` (`employee_id_idx`); stores relative paths for `photo_url`, `aadhaar_document_url`, `pan_document_url`, `resume_url`.
+- **`EmployeeFaceModel`** (`employee_face`): Indexed by `idx_employee_face_id` `(employee_id, id)`; stores 512-D `embedding` (`JSONB`).
+- **`Attendance`** (`attendance_records`): Unique `(employee_id, attendance_date)` (`uq_employee_attendance_date`), `idx_attendance_date`, `idx_attendance_status`; nullable `punchin_time`.
+- **`AttendanceEvidence`** (`attendance_record_evidence`): Indexed by `idx_attendance_evidence_record_id` `(attendance_record_id)`; stores `face_match_score`, `type` (`CHECKIN`, `CHECKOUT`), and `face_profile_url`.
+- **`AttendanceLog`** & **`LeaveRequest`**: Attendance audit log and leave requests (`approved_by` and `approved_at` nullable).
 
 ### 5.4 Payroll & Compensation
-- **`EmployeeSalaryStructure`** (`employee_salary_stucture`): `basic_salary`, `hra`, `conveyance`, `effective_from`, `effective_to`, `is_active`.
-- **`SalaryComponent`** (`salary_component`): `component_name`, `component_type` (`DEDUCTION`, `EARRING`), `amount`, `is_taxable`, `is_active`.
-- **`OrganisationPayrollRule`** (`organisation_payroll_rule`): `payroll_day`, `payroll_period`, `processing_time`, `timezone` (default `Asia/Kolkata`), `next_run_at`, `auto_generate`, `need_hr_approval`, `auto_generate_payslip`, `is_active`.
-- **`PayRoll`** (`payroll`): Unique per `(organisation_branch_id, payroll_month, payroll_year)`; tracks `status` (`DRAFT`..`REJECTED`), `total_employees`, `total_gross_salary`, `total_net_salary`, `approval_date`, `approved_by`.
-- **`PaySlip`** (`payslip`): Unique per `(payroll_id, employee_id)`; stores `total_working_days`, `paid_days`, `lop_days`, `gross_salary`, `total_earnings`, `total_deductions`, `net_salary`, `pdf_url`.
+- **`EmployeeSalaryStructure`**, **`SalaryComponent`** (`uq_employee_salary_component` includes `component_name`), **`OrganisationPayrollRule`**, **`PayRoll`**, and **`PaySlip`**.
 
 ---
 
 ## 6. Authentication, Device Tracking & RBAC
 
-1. **OTP Generation & Email Delivery**: `POST /auth/otp-login` generates a cryptographically random 6-digit OTP via `secrets.choice` ([otpgenerate.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/core/otpgenerate.py)) and schedules `email_service.send_otp` via FastAPI `BackgroundTasks`.
-2. **OTP Verification & Session Issuance**: `POST /auth/otp-verify` validates the OTP, gathers permissions from `EmployeeRoles` (for `ORGANISATION`) or `UserRole` (for `SYSTEM`), creates/updates `UserDeviceDetails`, revokes prior tokens on that device, issues a new JWT access + refresh token pair, and returns `AuthResponse`.
+1. **OTP Generation & Delivery**: `POST /auth/otp-login` generates a 6-digit OTP via `secrets.choice` ([otpgenerate.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/core/otpgenerate.py)) and emails it via `BackgroundTasks`.
+2. **OTP Verification & Token Rotation**: Validates active user & OTP (`TempOtpStorage.date > datetime.now()`), collects permissions, upserts/reactivates `UserDeviceDetails`, revokes prior device refresh tokens, and returns `AuthResponse` (`expires_in = 900`). Refresh tokens validate JWT signature, `token_type == "refresh"`, active user status, DB revocation state, and `+7 days` expiry.
 3. **JWT Configuration** ([jwt_handler.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/security/jwt_handler.py)):
-   - Algorithm: `HS256` signed with `settings.SECRET_KEY`
-   - `ACCESS_TOKEN_EXPIRE_MINUTES = 15`
-   - `REFRESH_TOKEN_EXPIRE_DAYS = 7`
-   - Payload claims: `user_id`, `system_role`, `organisation_id`, `employee_id`, `token_type`, `exp`
-4. **Request Authentication**: `get_current_auth` ([auth_dependency.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/dependancy/auth_dependency.py)) decodes the Bearer token, reloads the user & permissions from PostgreSQL, and attaches `AuthContext` (`user_id`, `organisation_id`, `system_role`, `employee_id`, `permissions`) to `request.state.auth`.
+   - `HS256`, `ACCESS_TOKEN_EXPIRE_MINUTES = 15`, `REFRESH_TOKEN_EXPIRE_DAYS = 7`
+   - Claims: `user_id`, `system_role`, `organisation_id`, `employee_id`, `permissions` (sorted list), `token_type`, `exp`
+4. **Stateless Request Auth & Fallback** ([auth_dependency.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/dependancy/auth_dependency.py)):
+   - `get_current_auth` verifies the JWT signature and builds `AuthContext` directly in memory when `permissions` and `system_role` are embedded (**zero DB queries per request**). Tokens missing embedded claims fall back cleanly to DB lookup via `AuthService.verify_access_token`.
+   - `PermissionChecker` validates `auth.system_role == account_scope` and `"*" in permissions or required_permission in permissions`.
 
 ---
 
 ## 7. Core Business Workflows
 
-### 7.1 Biometric & Geofenced Attendance Punch-In / Punch-Out
-1. Employee captures a live portrait (`face_image`) and GPS coordinates (`employee_latitude`, `employee_longitude`).
-2. `AttendanceService` ([attendance_service.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/service/attendance_service.py)) loads the employee and checks:
-   - **Geofencing**: If `employee.work_mode == WorkMode.WFO`, computes geodesic distance against `employee.organisation.latitude/longitude` and checks against `employee.organisation.allowed_radius`.
-   - **Duplicate Check**: Ensures no existing punch-in (or punch-out) exists for `date.today()`.
-   - **Face Extraction & Matching**: `extract_face_embedding_db` decodes image bytes with OpenCV, runs InsightFace `buffalo_l`, picks the largest bounding-box face, L2-normalizes the 512-D embedding, and runs `arcface_match` cosine similarity against `EmployeeFaceModel`.
-   - **Persistence**: If `face_similarity > 0.65`, writes `Attendance`, saves the image via `LocalFileService.save_attendance_image(...)`, and records `AttendanceEvidence` inside `UnitOfWork`.
+### 7.1 Biometric & Branch-Aware Geofenced Attendance
+1. Optional client pre-check calls `GET /employee/attendance/distance` to show meters/kilometers and `within_geofence` before capture.
+2. On `/punch-in` or `/punch-out`:
+   - Route validates image MIME/size (`<= 5 MB`) and checks today's `Attendance` record (`joinedload` single query) to reject duplicate punches (`409`) or missing punch-in (`400`) early.
+   - `AttendanceService` loads `Employee` + `Branch` + `Organisation` in a single `joinedload` query, evaluates geofencing for `WFO` (`Branch` location/geofencing radius first, `Organisation` fallback, raising `403 OUT_OF_OFFICE_PREMISES` with distance meters), verifies registered `EmployeeFaceModel` embedding exists (`FaceNotFound`), runs InsightFace `buffalo_l` extraction, matches cosine similarity (`> 0.65`, raising `401 FACE_MISMATCH`), writes `Attendance` + saves image + writes `AttendanceEvidence` inside `UnitOfWork`.
 
-### 7.2 Organisation Onboarding & Employee Creation
-- **Tenant Creation** (`OrganisationService.create_oranisation`): Generates `organisation_code` (`{first_3_letters}-{6_hex}`), persists `Organisation`, and invokes `DefaultRolePermissionService.create_default_roles` to create default roles (`Admin`, `HR`, `Manager`, `Employee`).
-- **Employee Creation** (`EmployeeService.create_employee_service`): Verifies unique email, resolves `department` name to ID, creates both `User` (`AccountType.ORGANISATION`) and `Employee` + `EmployeeDetails` inside `UnitOfWork`, and sends a welcome email via `email_service.send_welcome_email`.
+### 7.2 Organisation Onboarding, Branch Sync & Employee Documents
+- **Organisations & Default Roles**: `OrganisationService` creates `{PREFIX}-{6HEX}` code and runs `DefaultRolePermissionService` (`Admin: ["*"]`, `HR`, `Manager`, `Employee` dot-delimited permissions).
+- **Branches**: Linked across employees, departments, teams, shifts, attendance, and payroll; supports full CRUD, verification, geofence updates, overview stats, soft delete, and restore.
+- **Employee Documents**: Supports self-service and HR bulk/single uploads, `/download` (`FileResponse` with traversal guards), and cleanup on replacement or deletion.
 
 ---
 
 ## 8. API Endpoints Reference
 
-### 8.1 Active Mounted Routers (`app/api/__init__.py` → `all_router`)
+### 8.1 Mounted Routers (`app/api/__init__.py` → `all_router` + Root/Metrics)
 
 | Router / Prefix | Auth / Scope | Key Endpoints |
 | :--- | :--- | :--- |
-| **Root** | Public | `GET /` (health check) |
-| **`/auth`** ([auth_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/auth_api.py)) | Public (except `/logout`) | `POST /otp-login`, `POST /otp-verify`, `PUT /refresh-access-token`, `POST /logout` |
-| **`/employee/attendance`** ([attendance_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_user_api/attendance_api.py)) | Org Employee | `POST /punch-in`, `POST /punch-out`, `GET /today`, `GET /today-attendance`, `GET /self-attendance`, `GET /employee/month-attendance` |
+| **Root & Metrics** | Public | `GET /`, `GET /metrics` (Prometheus) |
+| **`/auth`** ([auth_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/auth_api.py)) | Public (Bearer required on `/logout`) | `POST /otp-login`, `POST /otp-verify`, `PUT /refresh-access-token`, `POST /logout` |
+| **`/employee/attendance`** ([attendance_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_user_api/attendance_api.py)) | Org Employee | `GET /distance`, `POST /punch-in`, `POST /punch-out`, `GET /today`, `GET /today-attendance`, `GET /self-attendance`, `GET /month-attendance` *(deprecated `/employee/month-attendance`)* |
 | **`/organisation-user`** ([employee_self_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_user_api/employee_self_api.py)) | Org Employee | `GET /employee`, `GET /employee-profile-image`, `POST /employee-profile-image`, `POST /employee-face-register`, `POST /employee-face-verify` |
-| **`/leave-request`** ([leave_related_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_user_api/leave_related_api.py)) | Org Employee | `POST /request-leave`, `GET /leave-list` |
-| **`/employees`** ([employee_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_admin_api/employee_api.py)) | Org Admin | `GET /create-employee-employeecode`, `POST /create-employee`, `GET /get-employee`, `GET /get-all-employees`, `PUT /update-employee-details/{employee_code}`, `PUT /update-employee-status/{employee_code}`, `DELETE /delete-employee/{employee_code}` *(stub)*, `POST /assign-role-to-employee` |
-| **`/attendance-manage`** ([attendance_relate_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_admin_api/attendance_relate_api.py)) | Org Admin | `PATCH /update`, `GET /abesent-list`, `POST /mark-absent`, `DELETE /delete-attendance` *(stub)* |
-| **`/leave-management`** ([leave_request_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_admin_api/leave_request_api.py)) | Org Admin | `GET /leave-approval/pending`, `GET /leave-approval/pending/{employee_code}`, `GET /leave-approval/{department_name}`, plus stubbed approve/reject/update routes |
-| **`/department`** ([department_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_admin_api/department_api.py)) | Org Admin | `GET /get-department/{department_name}`, `POST /create-department}`, `PUT /department`, `GET /get-all-department` |
-| **`/team`** ([team_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/team_api.py)) | Org Admin | `GET /` (get by ID & search filter), `POST /`, `PUT /` |
-| **`/organisation-role-management`** ([organisation_role_management.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_admin_api/organisation_role_management.py)) | Org Admin | `POST /create-role`, `GET /get-all-role`, `GET /get-role-by-name/{role_name}`, `POST /assign-permission-role/{role_name}/permissions`, `GET /roles/{role_name}/permissions`, `GET /get-all-permissions` |
-| **`/role`** ([role_permission_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/role_permission_apis/role_permission_api.py)) | Auth Required | `POST /create-permission` |
-| **`/organisation`** ([organigastion_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/system_admin_api/organigastion_api.py)) | System Admin | `POST /create`, `GET /get_organisation/{organisation_code}`, `PATCH /update_organisation/{organisation_code}`, `PATCH /update_organisation_subcription` *(stub)* |
-| **`/organisation_admin`** ([organisation_admin_manager.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/system_admin_api/organisation_admin_manager.py)) | System Admin | `POST /create-organisation-admin/{organisation_code}`, `PUT /assign-admin/{organisation_id}`, `POST /create-employee-existing-user` *(stub)* |
-| **`/user`** ([user_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/system_admin_api/user_api.py)) | System Admin | `POST /create-user`, `GET /get-user/{user_email}`, `GET /get-user-by-account-scope`, `POST /assign-user-role`, plus stubbed update/status/permissions routes |
-| **`/system-roles`** ([system_role_permission_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/system_admin_api/system_role_permission_api.py)) | System Admin | `POST /create-role`, `GET ""`, `GET /{role_name}`, `DELETE /{role_name}`, `POST /{role_name}/permissions`, `GET /{role_name}/permissions`, `GET /permissions/all`, `POST /assign-role-system-level` *(stub)* |
-| **`/damage_controll`** ([employee_API.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/system_admin_api/employee_API.py)) | System Admin | `POST /add-exiting-employee`, `POST /generate-employee-code` |
-| **`/email_service`** ([testemailrouter.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/testemailrouter.py)) | Auth Required | `GET /test` |
+| **Employee Documents** ([employee_document_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/employee_document_api.py)) | Org Employee & Admin | `/organisation-user/documents*` (`upload`, `{type}`, `GET`, `{type}/download`, `DELETE {type}`) and `/employees/{employee_code}/documents*` |
+| **`/leave-request`** ([leave_related_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_user_api/leave_related_api.py)) | Org Employee (`leave.self.request`) | `POST /request-leave`, `GET /leave-list` |
+| **`/branch`** ([branch_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_admin_api/branch_api.py)) | Org Auth | `POST /create-branch`, `GET /get-all-branches`, `GET /get-branch/{branch_id}`, `GET /overview/{branch_id}`, `PUT /update-branch/{branch_id}`, `PATCH /update-branch-status/{branch_id}`, `PATCH /verify-branch/{branch_id}`, `PATCH /update-geofencing/{branch_id}`, `PATCH /restore-branch/{branch_id}`, `DELETE /delete-branch/{branch_id}` |
+| **`/shifts`** ([shift_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_admin_api/shift_api.py)) | Org / System RBAC | `POST /`, `GET /`, `GET /{shift_id}`, `GET /organisation/{organisation_id}`, `PUT /{shift_id}`, `DELETE /{shift_id}` |
+| **`/organisation-calendar`** ([organisation_calendar_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_calendar_api.py)) | Org / System RBAC | Calendar `POST`/`GET`/`PATCH /{organisation_id}`, Holidays `POST`/`GET`/`PATCH`, Work Schedule `POST`/`GET`/`PATCH` |
+| **`/employees`** ([employee_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_admin_api/employee_api.py)) | Org Admin (`employee.*`, `role.manager`) | `GET /create-employee-employeecode`, `POST /create-employee`, `GET /get-employee`, `GET /get-all-employees`, `PUT /update-employee-details/{employee_code}`, `PUT /update-employee-status/{employee_code}`, `DELETE /delete-employee/{employee_code}`, `POST /assign-role-to-employee` |
+| **`/attendance-manage`** ([attendance_relate_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_admin_api/attendance_relate_api.py)) | Org Admin (`attendance.*`) | `PATCH /update`, `GET /absent-list` *(deprecated `/abesent-list`)*, `POST /mark-absent`, `DELETE /delete-attendance` |
+| **`/leave-management`** ([leave_request_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_admin_api/leave_request_api.py)) | Org Admin (`leave.*`) | `GET /leave-approval/pending`, `pending/{employee_code}`, `approve/{department}`, `rejected`, `{department_name}`; `PUT /leave-update/{employee_code}`, `leave-approval/{employee_code}`, `leave-rejection/{employee_code}` |
+| **`/department`** & **`/team`** | Org Admin (`department`, `department.view`) | Dept `GET`/`POST`/`PUT` (`/create-department` fixed); Team `GET /`, `POST /`, `PUT /`, `GET /search` |
+| **`/organisation-role-management`** & **`/role`** | Org RBAC / System Perm | Org role CRUD & permission assignment; System `POST /role/create-permission` (`permission.create`) |
+| **`/organisation`**, **`/organisation_admin`**, **`/user`**, **`/system-roles`**, **`/damage_controll`** | System Admin (`SYSTEM`) | Tenant onboarding/subscription patch, org-admin assignment, system user CRUD/status/role permissions, system roles & permissions CRUD, recovery tools |
 
-### 8.2 Implemented but Unmounted Routers
-- **`/shifts`** ([shift_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_admin_api/shift_api.py)): Shift CRUD (`POST /`, `GET /`, `GET /{shift_id}`, `GET /organisation/{organisation_id}`, `PUT /{shift_id}`, `DELETE /{shift_id}`) — not imported into `all_router`.
-- **`/organisation-calendar`** ([organisation_calendar.api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_calendar.api.py)): Calendar, Holidays, and Work Schedule endpoints — not imported into `all_router`.
+### 8.2 Unmounted / Incomplete Modules
+- **`subscription_manager_api.py`**: Empty file (no HTTP routes yet; only `PATCH /organisation/update_organisation_subcription` exists).
+- **Payroll & Payslips HTTP APIs**: Handled asynchronously via Celery (`app/tasks/payroll_worker.py`); HTTP management/download routes are not yet exposed.
+- **`testemailrouter.py`**: Removed from `all_router` in production mounts.
 
 ---
 
 ## 9. Background Tasks, Email & Storage
 
-### 9.1 Celery & Redis Payroll Automation
-- **Broker & Backend** ([celery_app.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/celery_app.py)): Configured on `redis://{REDIS_HOST}:{REDIS_PORT}/0` (broker) and `/1` (result backend) with timezone `Asia/Kolkata`.
-- **Beat Schedule**: Runs `app.tasks.scheduler.get_active_organisation` every 5 minutes (`minute="*/5"`).
-- **Task Chain**:
-  1. `get_active_organisation` queries active `Branch` records joined with `OrganisationPayrollRule` and dispatches `process_organisation_payroll.delay(org_id, branch_id)`.
-  2. `process_organisation_payroll` fans out a Celery `group` of `process_employee_payroll` tasks for active employees.
-  3. `process_employee_payroll` counts present/absent attendance, evaluates `EmployeeSalaryStructure` + `SalaryComponent` (`EARRING` vs `DEDUCTION`), and creates a `PaySlip` record.
-- **Redis Streams**: `publish_payroll_task` in [redis_config.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/redis_config/redis_config.py) pushes events to stream `payroll_tasks`.
-
-### 9.2 Email Service
-- Implemented with `fastapi-mail` (`EmailService` in [app/email_service/service.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/email_service/service.py)) and HTML templates in `app/email_service/templates/` (`otp.html`, `welcome.html`, `leaveapprove.html`, `leaveReject.html`, `test.html`).
-
-### 9.3 File Storage
-- `LocalFileService` ([loacl_storage_implementation.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/utils/loacl_storage_implementation.py)) writes files under `uploads/` and returns relative paths served via `/uploads`.
+- **Celery & Redis Payroll** ([celery_app.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/celery_app.py), [payroll_worker.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/tasks/payroll_worker.py)): Broker `/ {REDIS_DB}`, beat schedule `"app.tasks.get_active_organisation"` every 5 minutes (`Asia/Kolkata`), computing LOP from absences and upserting `PayRoll`/`PaySlip` records; `publish_payroll_task` pushes stringified events to Redis stream `payroll_tasks`.
+- **Email Service**: `fastapi-mail` (`EmailService`) with templates under `app/email_service/templates/` (`otp.html`, `welcome.html`, `leaveapprove.html`, `leaveReject.html`, `test.html`).
+- **File Storage**: `LocalFileService` ([loacl_storage_implementation.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/utils/loacl_storage_implementation.py)) writes files safely under `uploads/` with path-traversal protection (`is_relative_to`) and resolves paths for authenticated `/download` responses.
 
 ---
 
 ## 10. Configuration, Seeding, Migrations & Deployment
 
 ### 10.1 Environment Variables ([config.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/core/config.py))
-Required `.env` variables:
-- **Database**: `DATABASE_URL`
-- **Security**: `SECRET_KEY`
+- **Database**: `DATABASE_URL` (automatically converted to `postgresql+asyncpg://` + async SSL `connect_args` for `async_engine`)
+- **Security & CORS**: `SECRET_KEY`, `CORS_ORIGINS` (comma-separated origins)
 - **SMTP Email**: `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM`, `MAIL_PORT`, `MAIL_SERVER`, `MAIL_FROM_NAME`, `MAIL_STARTTLS`, `MAIL_SSL_TLS`, `USE_CREDENTIALS`, `VALIDATE_CERTS`
 - **Redis**: `REDIS_HOST`, `REDIS_PORT`, `REDIS_DB`
 
-### 10.2 Database Migrations & Seeding
-- **Migrations**: Managed via Alembic (`migrations/versions/` with 17 migration scripts). Run `alembic upgrade head`.
-- **Master Seeder** ([main_seeder.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/seeder/main_seeder.py)): Seeds 14 system permissions, 22 organisation permissions, `SYSTEM_ADMIN`/`SYSTEM_MANAGER`/`SYSTEM_ACCOUNTANT`, default System Admin user, `ORG001` (`Default Organisation`) with `PREMIMUM` subscription, `Main HQ Branch`, `Morning Shift`, `FY 2026-2027 Calendar`, Mon–Fri work schedule, Christmas holiday, org roles (`ORGANISATION_ADMIN`, `HR_MANAGER`, `MANAGER`, `EMPLOYEE`), `EMP001`, `Management` department, `Leadership Team`, sample face embedding, device/OTP/token records, leave, and attendance.
-- **Attendance Seeder** ([employee_face_seeder.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/seeder/employee_face_seeder.py)): CLI seeder for populating historical monthly attendance & face evidence records.
+### 10.2 Migrations & Seeding
+- Run migrations: `alembic upgrade head` (18 versions in `migrations/versions/`).
+- Master seeder: `python -m app.seeder.main_seeder` (plus `employee_face_seeder.py`).
 
 ### 10.3 Running Locally & with Docker
-- **Local FastAPI Server**:
-  ```bash
-  uvicorn main:app --reload --host 0.0.0.0 --port 8000
-  ```
-- **Celery Worker & Beat** (in separate terminals when running payroll tasks):
-  ```bash
-  celery -A app.celery_app.celery_app worker --loglevel=info
-  celery -A app.celery_app.celery_app beat --loglevel=info
-  ```
-- **Docker** ([Dockerfile](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/Dockerfile) & [compose.yaml](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/compose.yaml)):
-  ```bash
-  docker compose up --build
-  ```
-  Builds Python 3.11 container (`HSRM`) with OpenCV system dependencies (`libglib2.0-0`, `libgl1`, `libxcb1`) and exposes port `8000`.
+- **Local Server**: `uvicorn app.main:app --reload --host 0.0.0.0 --port 8000`
+- **Celery Worker & Beat**:
+  - `celery -A app.celery_app.celery_app worker --loglevel=info`
+  - `celery -A app.celery_app.celery_app beat --loglevel=info`
+- **Docker Compose**: `docker compose up --build` starts `web` (`python:3.12-slim` non-root `appuser` running `uvicorn app.main:app`), `prometheus` (`9091`), `loki` (`3100`), and `alloy` (`12345`).
 
 ---
 
-## 11. Testing & Logging
+## 11. Testing, Load Testing & Logging
 
-- **Automated Tests**: Located under `app/test/unit_test/` using `pytest` with `MagicMock` repository/session fixtures ([conftest.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/test/unit_test/conftest.py)), covering `AttendanceService` ([test_attendance_service.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/test/unit_test/services/test_attendance_service.py)) and `AuthService` token verification ([test_verify_token_service.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/test/unit_test/services/test_verify_token_service.py)).
-  ```bash
-  pytest -v
-  ```
-- **Logging** ([logging_config.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/core/logging_config.py)): Writes rotating 10 MB logs (5 backups) to `logs/app.log` (`INFO+`) and `logs/error.log` (`ERROR+`).
+- **Unit & Route Tests** (`app/test/unit_test/`): 60+ pytest tests using mocked repositories/sessions covering auth, stateless JWT fast path, RBAC, geofencing, branches, documents, repo error logging, and Celery payroll logic (mock `insightface` if `~/.insightface/models` is sandbox-restricted).
+- **Load Testing (`load_tests/`)**:
+  - `seed_multi_org_load_data.py`: Seeds multi-org users (`LOAD_ORG_1`, `LOAD_ORG_2`, `LOAD_ORG_3`), exports stateless JWT tokens to `load_tests/test_users.json`, and supports `--cleanup-attendance` / `--reset`.
+  - `run_option1_load_test.sh` & `run_capacity_test.sh`: Drive `k6` scripts `punch_load.js` (`p50`/`p95`/`p99` tracked) and `api_capacity_ramp.js` (`10 -> 150 VUs` on `/employee/attendance/distance`), capturing Prometheus `/metrics` before and after runs.
+- **Logging**: Rotating 10 MB logs (`logs/app.log` `INFO+`, `logs/error.log` `ERROR+`, 5 backups) via [logging_config.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/core/logging_config.py).
 
 ---
 
-## 12. Known Gaps & Technical Debt
+## 12. Remaining Gaps & Integration Notes
 
-Codebase inspection identified several defects and incomplete areas to resolve before production release:
-
-1. **RBAC Enforcement (`PermissionChecker`)**: [permission_check.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/auth/permission_check.py) references `request.state.auth.account_scope` (missing on `AuthContext`, which defines `system_role`) and has an inverted equality check (`if self.account_scope == account_scope: raise 403`).
-2. **Permission Naming Divergence**: `DefaultRolePermissionService` ([defult_role_permission.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/service/role_services/defult_role_permission.py)) uses colons (`employee:view`) whereas `main_seeder.py` and route guards use dots (`employee.view`).
-3. **DI & Route Wiring Bugs**:
-   - `get_organisation_role_service` in [service_dependancy.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/dependancy/service_dependancy.py#L131-L135) returns `OrganisationService(organisation_repo)` instead of `OrganisationRolePermissionService`.
-   - Attribute typos (`request.state.auth.oranisation_id`, `request.state.organisation_id`, `request.state.oganisation_id`) in `employee_api.py`, `department_api.py`, `leave_request_api.py`, and `team_api.py`.
-   - Path typos: `/department/create-department}` (trailing `}`), `/attendance-manage/abesent-list`, and duplicate `GET /team/` routes.
-   - `LeaveRequest.employee_code` accesses `self.employee.code` instead of `employee_code`; `apply_leave` route omits `organisation_id`.
-4. **Geofencing Distance Comparison**: `get_distance(...)` returns a `geopy.distance.Distance` object compared directly with integer `allowed_radius` rather than `.meters` in `AttendanceService`.
-5. **JWT & Refresh Token Metadata**: `AuthResponse.expires_in` reports `3600` while `ACCESS_TOKEN_EXPIRE_MINUTES = 15`; `create_refresh_token` sets `refresh_token_expiration_time` with `timedelta()` (0 offset) for DB `expires_at`; `employee_id` passed as `None` when minting tokens during OTP verify/refresh.
-6. **Payroll Worker vs Models/Args**: `process_organisation_payroll` calls `process_employee_payroll.s(...)` without `month`/`year` arguments, filters on non-existent `Employee.branch_id`/`is_active`/`is_deleted` fields, and `calculate_salary` deducts `employee_present_days` instead of absences.
-7. **Unexposed Modules**: Branches, Payroll/Payslips, Employee Documents, and Subscriptions (`subscription_manager_api.py` is empty) lack active API routers; `shift_api.py` and `organisation_calendar.api.py` are not registered in `all_router`.
+1. **Missing `PermissionChecker` on Branch Routes**: [branch_api.py](file:///Volumes/Project/RunamargaHRMS_Project%20/attendance-app/app/api/organisation_admin_api/branch_api.py) enforces JWT auth and `organisation_id` scoping, but route decorators do not yet require `branch.manage`.
+2. **Unimplemented Endpoints**: `GET /organisation/list`, `/subscription/*` routes (`subscription_manager_api.py`), and HTTP endpoints for Payroll runs / PaySlips PDF downloads are not yet exposed.
+3. **Stateless JWT Revocation Window**: `get_current_auth` trusts signed access JWTs for their 15-minute lifetime without hitting Postgres; permission or deactivation updates apply on next refresh or re-login.
+4. **Remote DB Latency & InsightFace CPU**: Standard `/distance` scales to ~140 req/s peak across 150 VUs, while concurrent `/punch-in` CPU load (~1.8s CPU/request) safely handles ~20 VUs (`0%` error) without horizontal CPU scaling or releasing DB sessions prior to ONNX inference.

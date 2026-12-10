@@ -18,6 +18,7 @@ const punchOutDuration = new Trend("punch_out_duration_ms", true);
 const punchErrorRate = new Rate("punch_error_rate");
 
 export const options = {
+  summaryTrendStats: ["avg", "min", "med", "p(50)", "p(90)", "p(95)", "p(99)", "max"],
   scenarios: {
     multi_org_punch_cycle: {
       executor: "shared-iterations",

@@ -35,6 +35,16 @@ def _load_model() -> FaceAnalysis:
 
 
 def _extract_largest_face_embedding(image: np.ndarray) -> list[float]:
+    max_dim = 960
+    height, width = image.shape[:2]
+    if max(height, width) > max_dim:
+        scale = max_dim / float(max(height, width))
+        image = cv2.resize(
+            image,
+            (max(1, int(round(width * scale))), max(1, int(round(height * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+
     model = _load_model()
     faces = model.get(image)
     if not faces:
