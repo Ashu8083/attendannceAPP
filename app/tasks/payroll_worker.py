@@ -1,12 +1,14 @@
 from datetime import date
 from decimal import Decimal
 from uuid import UUID
+import logging
+import time
 
 from celery import group, shared_task
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.core.logging_config import logger
+from app.core.logging_config import setup_logging
 from app.db.database import SessionLocal
 from app.enums.attandance_status import AttendanceStatus
 from app.enums.employee_status import EmployeeStatus
@@ -22,6 +24,8 @@ from app.models import (
     PaySlip,
     SalaryComponent,
 )
+
+logger = logging.getLogger("celery.tasks")
 
 
 @shared_task(name="app.tasks.process_organisation_payroll")

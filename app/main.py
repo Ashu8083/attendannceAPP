@@ -11,7 +11,7 @@ from starlette.staticfiles import StaticFiles
 
 from app.api import all_router, auth_router
 from app.core.config import settings
-from app.core.logging_config import logger
+from app.core.logging_config import setup_logging
 from app.core.response_helper import CommonJSONResponse
 from app.db.database import Base, async_engine
 from app.dependancy.auth_dependency import get_current_auth
@@ -27,13 +27,18 @@ from app.models.subcription_model import Subscription
 from app.models.user_models import User
 
 
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("Starting HRMS Backend...")
-
+    logger = setup_logging(
+        log_dir="logs/fastapi",
+        logger_name="attendance",
+        file_name="app.log"
+    )
+    logger.info("FastAPI application started")
     try:
         logger.info("Verifying PostgreSQL connection...")
-
         async with async_engine.begin() as connection:
             await connection.execute(text("SELECT 1"))
             logger.info("PostgreSQL connection verified successfully.")
