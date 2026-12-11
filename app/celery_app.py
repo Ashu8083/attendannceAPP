@@ -13,34 +13,41 @@ redis_client = f"redis://{settings.REDIS_HOST}:{settings.REDIS_PORT}"
 
 celery_app = Celery(
     "runamarga",
-    broker=f"{redis_client}/{settings.REDIS_DB}",
-    backend=f"{redis_client}/{settings.REDIS_DB}",
+    broker=f"{redis_client}/0",
+    backend=f"{redis_client}/1",
 )
 
 @setup_logging.connect
 def configure_celery_logging(**kwargs):
-    configure_logging(
+    celery_logger = configure_logging(
         log_dir="logs/celery",
-        logger_name="celery.worker",
-        file_name="worker.log"
+        logger_name="celery",
+        file_name="worker.log",
     )
+    celery_logger.propagate = False
+
+
 worker_logger = logging.getLogger("celery.worker")
+
 
 @worker_ready.connect
 def worker_started(sender=None, **kwargs):
     worker_logger.info("Celery Worker Started")
 
+
 @worker_shutdown.connect
 def worker_stopped(sender=None, **kwargs):
     worker_logger.info("Celery Worker Stopped")
 
+
 @beat_init.connect
 def configure_beat_logging(sender=None, **kwargs):
-    configure_logging(
+    beat_logger = configure_logging(
         log_dir="logs/celery",
         logger_name="celery.beat",
         file_name="beat.log",
     )
+    beat_logger.propagate = False
 
 
 

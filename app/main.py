@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -11,11 +12,12 @@ from starlette.staticfiles import StaticFiles
 
 from app.api import all_router, auth_router
 from app.core.config import settings
-from app.core.logging_config import setup_logging
+from app.core.logging_config import logger, setup_fastapi_logging
 from app.core.response_helper import CommonJSONResponse
 from app.db.database import Base, async_engine
 from app.dependancy.auth_dependency import get_current_auth
 from app.exceptions.exception_handaler import *
+from app.face_model.face_embedding import warm_face_model
 from app.middleware.middleware import RequestMiddleware
 from app.redis_config.redis_config import close_redis_client
 # Import models so SQLAlchemy registers them
@@ -31,10 +33,9 @@ from app.models.user_models import User
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger = setup_logging(
+    setup_fastapi_logging(
         log_dir="logs/fastapi",
-        logger_name="attendance",
-        file_name="app.log"
+        attach_uvicorn=True,
     )
     logger.info("FastAPI application started")
     try:
@@ -50,6 +51,13 @@ async def lifespan(app: FastAPI):
     except SQLAlchemyError:
         logger.exception("Failed to connect to PostgreSQL.")
         raise
+
+    if settings.FACE_PREWARM_ON_STARTUP:
+        try:
+            await asyncio.to_thread(warm_face_model)
+            logger.info("Face verification model pre-warmed successfully.")
+        except Exception as exc:
+            logger.warning("Skipping startup face model pre-warm: %s", exc)
 
     yield
 

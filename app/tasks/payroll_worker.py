@@ -4,8 +4,9 @@ from uuid import UUID
 import logging
 import time
 
-from celery import group, shared_task
-from sqlalchemy import or_
+from celery import chord, shared_task
+from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.logging_config import setup_logging
@@ -28,6 +29,75 @@ from app.models import (
 logger = logging.getLogger("celery.tasks")
 
 
+@shared_task(name="app.tasks.finalize_branch_payroll")
+def finalize_branch_payroll(branch_id: str, month: int, year: int):
+    """Aggregate generated payslips and mark the branch PayRoll row PROCESSED."""
+    db = SessionLocal()
+    try:
+        branch_uuid = UUID(branch_id)
+        payroll = _get_or_create_payroll(
+            db=db,
+            branch_id=branch_uuid,
+            month=month,
+            year=year,
+        )
+
+        totals = (
+            db.query(
+                func.count(PaySlip.id),
+                func.coalesce(func.sum(PaySlip.gross_salary), 0),
+                func.coalesce(func.sum(PaySlip.net_salary), 0),
+            )
+            .filter(PaySlip.payroll_id == payroll.id)
+            .one()
+        )
+
+        payroll.total_employees = int(totals[0] or 0)
+        payroll.total_gross_salary = Decimal(str(totals[1] or 0))
+        payroll.total_net_salary = Decimal(str(totals[2] or 0))
+        payroll.status = PayrollStatus.PROCESSED
+        db.commit()
+
+        return {
+            "status": "processed",
+            "payroll_id": str(payroll.id),
+            "branch_id": branch_id,
+            "month": month,
+            "year": year,
+            "total_employees": payroll.total_employees,
+        }
+    except Exception:
+        db.rollback()
+        logger.exception(f"Failed finalizing branch payroll {branch_id} ({month}/{year})")
+        raise
+    finally:
+        db.close()
+
+
+@shared_task(name="app.tasks.mark_branch_payroll_failed")
+def mark_branch_payroll_failed(*_args, branch_id: str, month: int, year: int):
+    """Mark branch PayRoll FAILED if a child employee payroll task raises."""
+    db = SessionLocal()
+    try:
+        payroll = (
+            db.query(PayRoll)
+            .filter(
+                PayRoll.organisation_branch_id == UUID(branch_id),
+                PayRoll.payroll_month == month,
+                PayRoll.payroll_year == year,
+            )
+            .first()
+        )
+        if payroll is not None:
+            payroll.status = PayrollStatus.FAILED
+            db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception(f"Failed marking branch payroll FAILED {branch_id} ({month}/{year})")
+    finally:
+        db.close()
+
+
 @shared_task(name="app.tasks.process_organisation_payroll")
 def process_organisation_payroll(
     organisation_id: str,
@@ -40,24 +110,53 @@ def process_organisation_payroll(
     target_year = year or today.year
 
     db = SessionLocal()
+    payroll = None
     try:
+        org_uuid = UUID(organisation_id)
+        branch_uuid = UUID(branch_id)
+
         employees = (
             db.query(Employee.id)
             .filter(
-                Employee.organisation_id == organisation_id,
-                Employee.organisation_branch_id == branch_id,
+                Employee.organisation_id == org_uuid,
+                Employee.organisation_branch_id == branch_uuid,
                 Employee.employee_status == EmployeeStatus.ACTIVE,
             )
             .all()
         )
         employee_ids = [str(row[0]) for row in employees]
         if not employee_ids:
+            payroll = (
+                db.query(PayRoll)
+                .filter(
+                    PayRoll.organisation_branch_id == branch_uuid,
+                    PayRoll.payroll_month == target_month,
+                    PayRoll.payroll_year == target_year,
+                )
+                .first()
+            )
+            if payroll is not None and payroll.status == PayrollStatus.PROCESSING:
+                payroll.total_employees = 0
+                payroll.total_gross_salary = Decimal("0")
+                payroll.total_net_salary = Decimal("0")
+                payroll.status = PayrollStatus.PROCESSED
+                db.commit()
             return {
                 "status": "no_employees",
                 "branch_id": branch_id,
             }
 
-        employee_tasks = group(
+        # Ensure the monthly branch PayRoll row exists and is locked as PROCESSING before fan-out.
+        payroll = _get_or_create_payroll(
+            db=db,
+            branch_id=branch_uuid,
+            month=target_month,
+            year=target_year,
+        )
+        payroll.status = PayrollStatus.PROCESSING
+        db.commit()
+
+        employee_tasks = [
             process_employee_payroll.s(
                 employee_id,
                 organisation_id,
@@ -66,9 +165,21 @@ def process_organisation_payroll(
                 target_year,
             )
             for employee_id in employee_ids
+        ]
+
+        callback = finalize_branch_payroll.si(
+            branch_id,
+            target_month,
+            target_year,
+        ).on_error(
+            mark_branch_payroll_failed.s(
+                branch_id=branch_id,
+                month=target_month,
+                year=target_year,
+            )
         )
 
-        result = employee_tasks.apply_async()
+        result = chord(employee_tasks)(callback)
         return {
             "status": "employees_scheduled",
             "branch_id": branch_id,
@@ -77,6 +188,22 @@ def process_organisation_payroll(
             "year": target_year,
             "group_id": result.id,
         }
+    except Exception:
+        db.rollback()
+        if payroll is not None and payroll.id is not None:
+            try:
+                existing = (
+                    db.query(PayRoll)
+                    .filter(PayRoll.id == payroll.id)
+                    .first()
+                )
+                if existing is not None:
+                    existing.status = PayrollStatus.FAILED
+                    db.commit()
+            except Exception:
+                db.rollback()
+        logger.exception(f"Organisation payroll fan-out failed for branch {branch_id}")
+        raise
     finally:
         db.close()
 
@@ -96,16 +223,33 @@ def _get_or_create_payroll(
         )
         .first()
     )
-    if payroll is None:
-        payroll = PayRoll(
-            organisation_branch_id=branch_id,
-            payroll_month=month,
-            payroll_year=year,
-            status=PayrollStatus.DRAFT,
+    if payroll is not None:
+        return payroll
+
+    payroll = PayRoll(
+        organisation_branch_id=branch_id,
+        payroll_month=month,
+        payroll_year=year,
+        status=PayrollStatus.DRAFT,
+    )
+    try:
+        with db.begin_nested():
+            db.add(payroll)
+            db.flush()
+        return payroll
+    except IntegrityError:
+        existing = (
+            db.query(PayRoll)
+            .filter(
+                PayRoll.organisation_branch_id == branch_id,
+                PayRoll.payroll_month == month,
+                PayRoll.payroll_year == year,
+            )
+            .first()
         )
-        db.add(payroll)
-        db.flush()
-    return payroll
+        if existing is None:
+            raise
+        return existing
 
 
 @shared_task(name="app.tasks.process_employee_payroll")

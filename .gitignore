@@ -15,7 +15,8 @@ __pycache__/
 *.py[cod]
 
 # Logs
-*.log
+logs/
+*.log*
 
 # IDE
 .vscode/

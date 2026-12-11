@@ -2,6 +2,7 @@ from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
+from app.redis_config.redis_config import face_embedding_cache
 from app.repo.AuthRepo import AuthRepo
 from app.repo.RolePermissionRepo.organisation_role_permission import (
     OrganisationLevelRolePermissionsRepo,
@@ -90,6 +91,7 @@ def get_attendance_service(db: AsyncSession = Depends(get_db)):
         employee_face_repo=employee_face_repo,
         file_service=file_serviece,
         attendance_evidence_repo=attendance_evidance_repo,
+        face_cache=face_embedding_cache,
     )
 
 
@@ -150,6 +152,7 @@ def get_employee_face_service(db: AsyncSession = Depends(get_db)):
         db=db,
         employee_repo=employee_repo,
         employee_face_repo=employee_face_repo,
+        face_cache=face_embedding_cache,
     )
 
 

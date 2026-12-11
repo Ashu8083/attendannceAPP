@@ -19,7 +19,19 @@ class Settings(BaseSettings):
 
     REDIS_HOST: str
     REDIS_PORT: int
-    REDIS_DB: int
+    REDIS_DB: int = 0
+    REDIS_FACE_CACHE_DB: int = 2
+    FACE_EMBEDDING_CACHE_TTL_SECONDS: int = 3600
+
+    # Face biometric inference tuning (CPU default; flip FACE_USE_GPU=true when GPU is available)
+    FACE_MODEL_NAME: str = "buffalo_l"
+    FACE_ALLOWED_MODULES: str = "detection,recognition"
+    FACE_DET_SIZE: int = 320
+    FACE_USE_GPU: bool = False
+    FACE_ONNX_INTRA_THREADS: int = 1
+    FACE_ONNX_INTER_THREADS: int = 1
+    FACE_MAX_CONCURRENT_INFERENCES: int = 2
+    FACE_PREWARM_ON_STARTUP: bool = True
 
     CORS_ORIGINS: str = (
         "http://localhost:3000,http://localhost:5173,"
@@ -33,6 +45,11 @@ class Settings(BaseSettings):
             for origin in self.CORS_ORIGINS.split(",")
             if origin.strip()
         ]
+
+    @property
+    def face_allowed_modules_list(self) -> list[str] | None:
+        modules = [m.strip() for m in self.FACE_ALLOWED_MODULES.split(",") if m.strip()]
+        return modules or None
 
     model_config = SettingsConfigDict(
         env_file=".env",

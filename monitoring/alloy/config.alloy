@@ -1,15 +1,50 @@
 local.file_match "fastapi_logs" {
     path_targets = [
         {
-            "__path__" = "/var/log/fastapi/app.log*",
+            "__path__" = "/var/log/fastapi/fastapi/info.log*",
             "job"      = "fastapi",
             "service"  = "hrms",
-            "log_type" = "application",
+            "log_type" = "info",
         },
         {
-            "__path__" = "/var/log/fastapi/error.log*",
+            "__path__" = "/var/log/fastapi/fastapi/warning.log*",
             "job"      = "fastapi",
             "service"  = "hrms",
+            "log_type" = "warning",
+        },
+        {
+            "__path__" = "/var/log/fastapi/fastapi/error.log*",
+            "job"      = "fastapi",
+            "service"  = "hrms",
+            "log_type" = "error",
+        },
+        {
+            "__path__" = "/var/log/fastapi/fastapi/access.log*",
+            "job"      = "fastapi",
+            "service"  = "hrms",
+            "log_type" = "access",
+        },
+    ]
+}
+
+local.file_match "celery_logs" {
+    path_targets = [
+        {
+            "__path__" = "/var/log/fastapi/celery/worker.log*",
+            "job"      = "celery",
+            "service"  = "hrms-worker",
+            "log_type" = "worker",
+        },
+        {
+            "__path__" = "/var/log/fastapi/celery/beat.log*",
+            "job"      = "celery",
+            "service"  = "hrms-beat",
+            "log_type" = "beat",
+        },
+        {
+            "__path__" = "/var/log/fastapi/celery/error.log*",
+            "job"      = "celery",
+            "service"  = "hrms-celery",
             "log_type" = "error",
         },
     ]
@@ -17,6 +52,11 @@ local.file_match "fastapi_logs" {
 
 loki.source.file "fastapi_logs" {
     targets    = local.file_match.fastapi_logs.targets
+    forward_to = [loki.write.default.receiver]
+}
+
+loki.source.file "celery_logs" {
+    targets    = local.file_match.celery_logs.targets
     forward_to = [loki.write.default.receiver]
 }
 

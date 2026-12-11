@@ -1,16 +1,59 @@
+import asyncio
 import logging
 import threading
+import weakref
 
 import cv2
 import numpy as np
+import onnxruntime
 from insightface.app import FaceAnalysis
 
+from app.core.config import settings
 from app.exceptions.custom_exception import FaceDetectionNotFound
 
 logger = logging.getLogger(__name__)
 
 _app = None
 _lock = threading.Lock()
+_loop_semaphores: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, asyncio.Semaphore
+] = weakref.WeakKeyDictionary()
+
+
+def _build_onnx_session_options() -> onnxruntime.SessionOptions:
+    """Create bounded ONNX Runtime thread options to avoid CPU thrashing under concurrency."""
+    sess_options = onnxruntime.SessionOptions()
+    sess_options.intra_op_num_threads = max(1, settings.FACE_ONNX_INTRA_THREADS)
+    sess_options.inter_op_num_threads = max(1, settings.FACE_ONNX_INTER_THREADS)
+    sess_options.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
+    sess_options.graph_optimization_level = (
+        onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
+    )
+    return sess_options
+
+
+def _resolve_execution_providers() -> tuple[list[str], int]:
+    """Select CUDA when explicitly enabled and available; otherwise stay on CPU."""
+    if settings.FACE_USE_GPU:
+        available = onnxruntime.get_available_providers()
+        if "CUDAExecutionProvider" in available:
+            return ["CUDAExecutionProvider", "CPUExecutionProvider"], 0
+        logger.warning(
+            "FACE_USE_GPU=True requested, but CUDAExecutionProvider is unavailable (%s); "
+            "falling back to CPUExecutionProvider",
+            available,
+        )
+    return ["CPUExecutionProvider"], -1
+
+
+def get_inference_semaphore() -> asyncio.Semaphore:
+    """Return a per-event-loop semaphore capping concurrent face inference calls."""
+    loop = asyncio.get_running_loop()
+    semaphore = _loop_semaphores.get(loop)
+    if semaphore is None:
+        semaphore = asyncio.Semaphore(max(1, settings.FACE_MAX_CONCURRENT_INFERENCES))
+        _loop_semaphores[loop] = semaphore
+    return semaphore
 
 
 def _load_model() -> FaceAnalysis:
@@ -22,16 +65,34 @@ def _load_model() -> FaceAnalysis:
         if _app is not None:
             return _app
 
-        logger.info("Loading InsightFace model (buffalo_l)...")
-        model = FaceAnalysis(
-            name="buffalo_l",
-            providers=["CPUExecutionProvider"],
+        allowed_modules = settings.face_allowed_modules_list
+        providers, ctx_id = _resolve_execution_providers()
+        det_size = max(128, settings.FACE_DET_SIZE)
+        sess_options = _build_onnx_session_options()
+
+        logger.info(
+            "Loading InsightFace model (name=%s, modules=%s, det_size=%s, providers=%s)...",
+            settings.FACE_MODEL_NAME,
+            allowed_modules,
+            det_size,
+            providers,
         )
-        model.prepare(ctx_id=-1, det_size=(640, 640))
+        model = FaceAnalysis(
+            name=settings.FACE_MODEL_NAME,
+            allowed_modules=allowed_modules,
+            providers=providers,
+            sess_options=sess_options,
+        )
+        model.prepare(ctx_id=ctx_id, det_size=(det_size, det_size))
         _app = model
         logger.info("InsightFace model loaded successfully")
 
     return _app
+
+
+def warm_face_model() -> FaceAnalysis:
+    """Pre-load InsightFace into memory at worker/server startup."""
+    return _load_model()
 
 
 def _extract_largest_face_embedding(image: np.ndarray) -> list[float]:

@@ -20,11 +20,15 @@ from app.exceptions.custom_exception import (
     OfficeLocationNotConfigured,
     TodayAttendanceAlreadyTaken,
 )
-from app.face_model.face_embedding import extract_face_embedding_db
+from app.face_model.face_embedding import (
+    extract_face_embedding_db,
+    get_inference_semaphore,
+)
 from app.face_model.face_matcher import arcface_match
 from app.helperFunction.locationcheker import get_distance
 from app.models.attendance_record_evidance import AttendanceEvidence
 from app.models.attendance_record_model import Attendance
+from app.redis_config.redis_config import FaceEmbeddingCache
 from app.repo.attendance_evidance_repo import AttendanceEvidenceRepo
 from app.repo.attendance_record_repo import AttendanceRepo
 from app.repo.employee_face_repo import EmployeeFaceRepo
@@ -49,6 +53,7 @@ class AttendanceService:
         db: AsyncSession,
         file_service: FileService,
         employee_face_repo: EmployeeFaceRepo,
+        face_cache: FaceEmbeddingCache | None = None,
     ):
         self.db = db
         self.employee_repo = employee_repo
@@ -56,6 +61,46 @@ class AttendanceService:
         self.attendance_record_repo = attendance_record_repo
         self.attendance_evidence_repo = attendance_evidence_repo
         self.employee_face_repo = employee_face_repo
+        self.face_cache = face_cache
+
+    async def _get_stored_face_embedding(self, employee_id: uuid.UUID) -> list[float]:
+        """Load employee's reference embedding from Redis cache or PostgreSQL."""
+        if self.face_cache is not None:
+            cached = await self.face_cache.get_embedding(employee_id)
+            if cached is not None:
+                return cached
+
+        stored = await self.employee_face_repo.get_embedding_by_employee_id(employee_id)
+        if not stored:
+            raise FaceNotFound()
+
+        if self.face_cache is not None:
+            await self.face_cache.set_embedding(employee_id, stored)
+        return stored
+
+    async def _verify_live_face(
+        self,
+        employee_id: uuid.UUID,
+        face_image: bytes,
+        threshold: float = 0.65,
+    ) -> float:
+        """Verify live face capture against stored embedding under bounded inference concurrency."""
+        store_embedding = await self._get_stored_face_embedding(employee_id)
+
+        async with get_inference_semaphore():
+            live_embedding = await asyncio.to_thread(
+                extract_face_embedding_db,
+                face_image,
+            )
+
+        face_similarity, _ = await asyncio.to_thread(
+            arcface_match,
+            live_embedding=live_embedding,
+            stored_embedding=store_embedding,
+        )
+        if face_similarity <= threshold:
+            raise FaceDoseNotMatch()
+        return face_similarity
 
     @staticmethod
     def _is_number(value) -> bool:
@@ -221,22 +266,11 @@ class AttendanceService:
             logger.info("User Already Punched")
             raise TodayAttendanceAlreadyTaken()
 
-        store_embedding = await self.employee_face_repo.get_embedding_by_employee_id(employee_id)
-        if not store_embedding:
-            raise FaceNotFound()
-
-        live_embedding = await asyncio.to_thread(extract_face_embedding_db, face_image)
-
-        threshold = 0.65
-        face_similarity, _ = await asyncio.to_thread(
-            arcface_match,
-            live_embedding=live_embedding,
-            stored_embedding=store_embedding,
+        face_similarity = await self._verify_live_face(
+            employee_id=employee_id,
+            face_image=face_image,
         )
         captured_at = datetime.now()
-
-        if face_similarity <= threshold:
-            raise FaceDoseNotMatch()
 
         async with UnitOfWork(self.db):
             if isinstance(existing_today, Attendance):
@@ -323,21 +357,10 @@ class AttendanceService:
             logger.info("Employee %s of Organisation %s Attendance Already Taken", employee_id, organisation_id)
             raise TodayAttendanceAlreadyTaken()
 
-        store_embedding = await self.employee_face_repo.get_embedding_by_employee_id(employee_id)
-        if not store_embedding:
-            raise FaceNotFound()
-
-        live_embedding = await asyncio.to_thread(extract_face_embedding_db, face_image)
-
-        threshold = 0.65
-        face_similarity, _ = await asyncio.to_thread(
-            arcface_match,
-            live_embedding=live_embedding,
-            stored_embedding=store_embedding,
+        face_similarity = await self._verify_live_face(
+            employee_id=employee_id,
+            face_image=face_image,
         )
-
-        if face_similarity <= threshold:
-            raise FaceDoseNotMatch()
 
         captured_at = datetime.now()
         async with UnitOfWork(self.db):
