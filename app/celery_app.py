@@ -1,5 +1,6 @@
 import logging
 from celery import Celery
+from celery.schedules import crontab
 from celery.signals import (
     setup_logging,
     worker_ready,
@@ -51,18 +52,23 @@ def configure_beat_logging(sender=None, **kwargs):
 
 
 
+_window_start = max(0, min(23, settings.PAYROLL_WINDOW_START_HOUR))
+_window_end_inclusive = max(_window_start, min(23, settings.PAYROLL_WINDOW_END_HOUR - 1))
+
 celery_app.conf.update(
     imports=(
         "app.tasks.scheduler",
         "app.tasks.payroll_worker",
     ),
-    timezone="Asia/Kolkata",
+    timezone=settings.PAYROLL_WINDOW_TIMEZONE,
     enable_utc=True,
-    # Testing interval: 5s (restore crontab(minute="*/5") for production)
     beat_schedule={
-        "payroll-check-every-5-seconds": {
+        "payroll-nightly-1am-to-6am-check": {
             "task": "app.tasks.get_active_organisation",
-            "schedule": 5.0,
+            "schedule": crontab(
+                minute="*/5",
+                hour=f"{_window_start}-{_window_end_inclusive}",
+            ),
         }
     },
 )

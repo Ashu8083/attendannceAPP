@@ -6,7 +6,7 @@ import { Rate, Trend } from "k6/metrics";
 
 const USERS_FILE = __ENV.USERS_FILE || "./test_users.json";
 const FACE_FILE = __ENV.FACE_FILE || "./sample_face.jpg";
-const BASE_URL = __ENV.BASE_URL || "http://127.0.0.1:8000";
+const BASE_URL = __ENV.BASE_URL || "http://100.116.57.13:8000";
 const VUS = Number(__ENV.VUS || 20);
 const THINK_SECONDS = Number(__ENV.THINK_SECONDS || 0.25);
 

@@ -33,6 +33,12 @@ class Settings(BaseSettings):
     FACE_MAX_CONCURRENT_INFERENCES: int = 2
     FACE_PREWARM_ON_STARTUP: bool = True
 
+    # Nightly payroll execution window (local server timezone, [start_hour, end_hour))
+    PAYROLL_WINDOW_ENABLED: bool = True
+    PAYROLL_WINDOW_START_HOUR: int = 1
+    PAYROLL_WINDOW_END_HOUR: int = 6
+    PAYROLL_WINDOW_TIMEZONE: str = "Asia/Kolkata"
+
     CORS_ORIGINS: str = (
         "http://localhost:3000,http://localhost:5173,"
         "http://127.0.0.1:3000,http://127.0.0.1:5173"

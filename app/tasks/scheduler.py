@@ -1,7 +1,6 @@
 import calendar
 import logging
 from datetime import date, datetime, time, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import and_, or_
 
@@ -12,6 +11,11 @@ from app.enums.pay_roll_eums import PayRollPeriod, PayrollStatus
 from app.models import Branch
 from app.models.organisation_payroll_rule import OrganisationPayrollRule
 from app.models.payroll_model import PayRoll
+from app.tasks.payroll_window import (
+    is_within_payroll_window,
+    normalize_utc,
+    resolve_timezone,
+)
 from app.tasks.payroll_worker import (
     _get_or_create_payroll,
     process_organisation_payroll,
@@ -19,20 +23,13 @@ from app.tasks.payroll_worker import (
 
 logger = logging.getLogger("celery.tasks")
 
-_DEFAULT_TIMEZONE = "Asia/Kolkata"
 _LOCKED_PAYROLL_STATUSES = (
     PayrollStatus.PROCESSING,
     PayrollStatus.PROCESSED,
     PayrollStatus.COMPLETED,
 )
 
-
-def _resolve_timezone(tz_name: str | None) -> ZoneInfo:
-    """Return a valid ZoneInfo object, falling back to Asia/Kolkata."""
-    try:
-        return ZoneInfo(tz_name or _DEFAULT_TIMEZONE)
-    except (ZoneInfoNotFoundError, ValueError):
-        return ZoneInfo(_DEFAULT_TIMEZONE)
+_resolve_timezone = resolve_timezone
 
 
 def _scheduled_day_for_month(year: int, month: int, payroll_day: int) -> int:
@@ -142,20 +139,40 @@ def compute_next_run_at(
         next_day = _scheduled_day_for_month(next_year, now_local.month, configured_day)
         next_date = date(next_year, now_local.month, next_day)
     else:
-        next_month = 1 if now_local.month == 12 else now_local.month + 1
-        next_year = now_local.year + 1 if now_local.month == 12 else now_local.year
-        next_day = _scheduled_day_for_month(next_year, next_month, configured_day)
-        next_date = date(next_year, next_month, next_day)
+        this_month_day = _scheduled_day_for_month(
+            now_local.year,
+            now_local.month,
+            configured_day,
+        )
+        candidate_this_month = date(now_local.year, now_local.month, this_month_day)
+        if candidate_this_month > now_local.date():
+            next_date = candidate_this_month
+        else:
+            next_month = 1 if now_local.month == 12 else now_local.month + 1
+            next_year = now_local.year + 1 if now_local.month == 12 else now_local.year
+            next_day = _scheduled_day_for_month(next_year, next_month, configured_day)
+            next_date = date(next_year, next_month, next_day)
 
     return datetime.combine(next_date, proc_time, tzinfo=tz).astimezone(timezone.utc)
 
 
 @celery_app.task(name="app.tasks.get_active_organisation")
-def get_active_organisation(reference_utc: datetime | None = None):
-    """Check date-filtered active payroll rules before scheduling monthly branch runs."""
-    now_utc = reference_utc or datetime.now(timezone.utc)
-    if now_utc.tzinfo is None:
-        now_utc = now_utc.replace(tzinfo=timezone.utc)
+def get_active_organisation(
+    reference_utc: datetime | None = None,
+    enforce_window: bool = True,
+):
+    """Check 1 AM - 6 AM window and date-filtered rules before queuing branch payroll."""
+    now_utc = normalize_utc(reference_utc)
+    in_window, now_server_local = is_within_payroll_window(now_utc)
+    if enforce_window and not in_window:
+        logger.debug(
+            "Skipping payroll check outside 1 AM - 6 AM window",
+            extra={"checked_at": now_server_local.isoformat()},
+        )
+        return {
+            "status": "outside_payroll_window",
+            "checked_at": now_server_local.isoformat(),
+        }
 
     db = SessionLocal()
 
@@ -207,8 +224,17 @@ def get_active_organisation(reference_utc: datetime | None = None):
                     db.query(PayRoll)
                     .filter(
                         PayRoll.organisation_branch_id == branch.id,
-                        PayRoll.payroll_month == target_month,
-                        PayRoll.payroll_year == target_year,
+                        or_(
+                            and_(
+                                PayRoll.payroll_month == target_month,
+                                PayRoll.payroll_year == target_year,
+                            ),
+                            PayRoll.status == PayrollStatus.PENDING,
+                        ),
+                    )
+                    .order_by(
+                        PayRoll.payroll_year.desc(),
+                        PayRoll.payroll_month.desc(),
                     )
                     .first()
                 )
@@ -216,11 +242,13 @@ def get_active_organisation(reference_utc: datetime | None = None):
                     skipped_branches += 1
                     continue
 
+                run_month = getattr(existing_payroll, "payroll_month", target_month)
+                run_year = getattr(existing_payroll, "payroll_year", target_year)
                 payroll = existing_payroll or _get_or_create_payroll(
                     db=db,
                     branch_id=branch.id,
-                    month=target_month,
-                    year=target_year,
+                    month=run_month,
+                    year=run_year,
                 )
                 payroll.status = PayrollStatus.PROCESSING
                 db.flush()
@@ -228,8 +256,8 @@ def get_active_organisation(reference_utc: datetime | None = None):
                 process_organisation_payroll.delay(
                     str(branch.organisation_id),
                     str(branch.id),
-                    target_month,
-                    target_year,
+                    run_month,
+                    run_year,
                 )
                 scheduled_branches += 1
 

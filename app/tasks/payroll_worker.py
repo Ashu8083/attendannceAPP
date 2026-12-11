@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 import logging
@@ -25,13 +25,23 @@ from app.models import (
     PaySlip,
     SalaryComponent,
 )
+from app.tasks.payroll_window import (
+    is_within_payroll_window,
+    normalize_utc,
+    schedule_rule_next_window_resume,
+)
 
 logger = logging.getLogger("celery.tasks")
 
 
 @shared_task(name="app.tasks.finalize_branch_payroll")
-def finalize_branch_payroll(branch_id: str, month: int, year: int):
-    """Aggregate generated payslips and mark the branch PayRoll row PROCESSED."""
+def finalize_branch_payroll(
+    branch_id: str,
+    month: int,
+    year: int,
+    expected_employees: int | None = None,
+):
+    """Aggregate generated payslips and mark PROCESSED, or PENDING if paused after 6 AM."""
     db = SessionLocal()
     try:
         branch_uuid = UUID(branch_id)
@@ -52,9 +62,33 @@ def finalize_branch_payroll(branch_id: str, month: int, year: int):
             .one()
         )
 
-        payroll.total_employees = int(totals[0] or 0)
+        generated_count = int(totals[0] or 0)
+        payroll.total_employees = generated_count
         payroll.total_gross_salary = Decimal(str(totals[1] or 0))
         payroll.total_net_salary = Decimal(str(totals[2] or 0))
+
+        if expected_employees is not None and generated_count < expected_employees:
+            payroll.status = PayrollStatus.PENDING
+            schedule_rule_next_window_resume(db=db, branch_id=branch_uuid)
+            db.commit()
+            logger.info(
+                "Branch payroll %s (%s/%s) paused with %s/%s payslips; scheduled resume for next 1 AM window",
+                branch_id,
+                month,
+                year,
+                generated_count,
+                expected_employees,
+            )
+            return {
+                "status": "paused_for_next_window",
+                "payroll_id": str(payroll.id),
+                "branch_id": branch_id,
+                "month": month,
+                "year": year,
+                "generated_employees": generated_count,
+                "expected_employees": expected_employees,
+            }
+
         payroll.status = PayrollStatus.PROCESSED
         db.commit()
 
@@ -104,16 +138,40 @@ def process_organisation_payroll(
     branch_id: str,
     month: int | None = None,
     year: int | None = None,
+    reference_utc: datetime | None = None,
+    enforce_window: bool = True,
 ):
-    today = date.today()
-    target_month = month or today.month
-    target_year = year or today.year
+    now_utc = normalize_utc(reference_utc)
+    in_window, now_local = is_within_payroll_window(now_utc)
+    target_month = month or now_local.month
+    target_year = year or now_local.year
 
     db = SessionLocal()
     payroll = None
     try:
         org_uuid = UUID(organisation_id)
         branch_uuid = UUID(branch_id)
+
+        if enforce_window and not in_window:
+            payroll = (
+                db.query(PayRoll)
+                .filter(
+                    PayRoll.organisation_branch_id == branch_uuid,
+                    PayRoll.payroll_month == target_month,
+                    PayRoll.payroll_year == target_year,
+                )
+                .first()
+            )
+            if payroll is not None and payroll.status == PayrollStatus.PROCESSING:
+                payroll.status = PayrollStatus.PENDING
+            schedule_rule_next_window_resume(db=db, branch_id=branch_uuid, now_utc=now_utc)
+            db.commit()
+            return {
+                "status": "paused_outside_window",
+                "branch_id": branch_id,
+                "month": target_month,
+                "year": target_year,
+            }
 
         employees = (
             db.query(Employee.id)
@@ -156,6 +214,24 @@ def process_organisation_payroll(
         payroll.status = PayrollStatus.PROCESSING
         db.commit()
 
+        existing_employee_ids = {
+            str(row[0])
+            for row in db.query(PaySlip.employee_id)
+            .filter(PaySlip.payroll_id == payroll.id)
+            .all()
+        }
+        remaining_employee_ids = [
+            emp_id for emp_id in employee_ids if emp_id not in existing_employee_ids
+        ]
+        if not remaining_employee_ids:
+            result = finalize_branch_payroll(
+                branch_id,
+                target_month,
+                target_year,
+                len(employee_ids),
+            )
+            return result
+
         employee_tasks = [
             process_employee_payroll.s(
                 employee_id,
@@ -164,13 +240,14 @@ def process_organisation_payroll(
                 target_month,
                 target_year,
             )
-            for employee_id in employee_ids
+            for employee_id in remaining_employee_ids
         ]
 
         callback = finalize_branch_payroll.si(
             branch_id,
             target_month,
             target_year,
+            len(employee_ids),
         ).on_error(
             mark_branch_payroll_failed.s(
                 branch_id=branch_id,
@@ -184,6 +261,7 @@ def process_organisation_payroll(
             "status": "employees_scheduled",
             "branch_id": branch_id,
             "total_employees": len(employee_ids),
+            "scheduled_employees": len(remaining_employee_ids),
             "month": target_month,
             "year": target_year,
             "group_id": result.id,
@@ -259,7 +337,21 @@ def process_employee_payroll(
     branch_id: str,
     month: int,
     year: int,
+    reference_utc: datetime | None = None,
+    enforce_window: bool = True,
 ):
+    now_utc = normalize_utc(reference_utc)
+    in_window, _ = is_within_payroll_window(now_utc)
+    if enforce_window and not in_window:
+        logger.info(
+            "Paused payroll generation for employee %s outside 1 AM - 6 AM window",
+            employee_id,
+        )
+        return {
+            "status": "paused_outside_window",
+            "employee_id": employee_id,
+        }
+
     db = SessionLocal()
     try:
         emp_uuid = UUID(employee_id)
